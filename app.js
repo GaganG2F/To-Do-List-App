@@ -428,14 +428,14 @@
     }
     let index = 0;
     const lines = notes.reduce((acc, note) => {
-      const safeHtml = sanitizeNoteHtml(note.text || "");
-      const plainText = getNotePlainText(safeHtml);
+      const plainText = String(note.text || "").trim();
       if (!plainText) {
         return acc;
       }
       index += 1;
       const status = normalizeNoteStatus(note.status);
       const label = NOTE_STATUS_LABELS[status] || "";
+      const safeHtml = noteHtmlFromPlainText(plainText);
       acc.push(
         `<div class="note-line" data-status="${status}">` +
           `<span class="note-index">${index}.</span>` +
@@ -460,7 +460,7 @@
         const textNode = node.querySelector(".note-text");
         const html = textNode ? textNode.innerHTML : "";
         const status = normalizeNoteStatus(node.dataset.status);
-        return { id: createNoteId(), text: sanitizeNoteHtml(html), status };
+        return { id: createNoteId(), text: getNotePlainText(html), status };
       });
     }
     const plainText = getPlainTextFromHtml(description).trim();
@@ -476,7 +476,7 @@
     }
     return lines.map((line) => ({
       id: createNoteId(),
-      text: noteHtmlFromPlainText(line),
+      text: line,
       status: DEFAULT_NOTE_STATUS,
     }));
   }
@@ -3021,10 +3021,2711 @@
     );
   }
 
+  function getOptionLabel(options, value, fallback = "") {
+    const normalized = normalizeGuid(value);
+    const option = (options || []).find(
+      (item) => normalizeGuid(item.id) === normalized
+    );
+    return option ? option.name : fallback;
+  }
+
+  function getStatusToneClass(value) {
+    switch (String(value || "")) {
+      case "594500000":
+      case "594500002":
+        return "info";
+      case "594500001":
+        return "teal";
+      case "594500003":
+        return "success";
+      case "594500004":
+        return "warning";
+      default:
+        return "neutral";
+    }
+  }
+
+  function getPriorityToneClass(value) {
+    switch (String(value || "")) {
+      case "594500001":
+        return "info";
+      case "594500002":
+        return "warning";
+      case "594500003":
+        return "danger";
+      default:
+        return "neutral";
+    }
+  }
+
+  function getNoteToneClass(value) {
+    switch (String(value || "")) {
+      case "done":
+        return "success";
+      case "rejected":
+        return "danger";
+      case "moved-next-day":
+        return "warning";
+      case "not-required":
+        return "neutral";
+      default:
+        return "teal";
+    }
+  }
+
+  function getCompanyClientSummary(group) {
+    if (!group || !group.clientNames || !group.clientNames.size) {
+      return "No linked client";
+    }
+    if (group.clientNames.size === 1) {
+      return Array.from(group.clientNames)[0];
+    }
+    return `${group.clientNames.size} clients`;
+  }
+
+  function MetaPill(props) {
+    return h(
+      "span",
+      { className: `meta-pill tone-${props.tone || "neutral"}` },
+      props.icon ? h(AppIcon, { name: props.icon, small: true }) : null,
+      h("span", null, props.label)
+    );
+  }
+
+  function CompactCompanyCard(props) {
+    const group = props.group;
+    const primary = group.records[0] || null;
+    const due = primary ? getDueDescriptor(primary) : { label: "No ETA", tone: "neutral" };
+
+    return h(
+      "button",
+      {
+        type: "button",
+        className: `workspace-company-card${props.selected ? " active" : ""}`,
+        onClick: props.onSelect,
+        disabled: props.disabled,
+        "aria-pressed": props.selected ? "true" : "false",
+      },
+      h(
+        "div",
+        { className: "workspace-company-head" },
+        h("strong", { className: "workspace-company-name" }, group.name),
+        h(
+          "span",
+          { className: "workspace-company-count" },
+          `${group.totalCount} work${group.totalCount === 1 ? "" : "s"}`
+        )
+      ),
+      h(
+        "div",
+        { className: "workspace-company-subtitle" },
+        `${getCompanyClientSummary(group)} • ${group.activeCount} active`
+      ),
+      h(
+        "div",
+        { className: "workspace-company-pills" },
+        primary
+          ? h(MetaPill, {
+              tone: getStatusToneClass(primary.tcrm_status),
+              label: getStatusLabel(primary),
+            })
+          : null,
+        primary
+          ? h(MetaPill, {
+              tone: getPriorityToneClass(primary.tcrm_priorityority),
+              label: getPriorityLabel(primary),
+            })
+          : null,
+        h(MetaPill, { tone: due.tone, label: due.label })
+      )
+    );
+  }
+
+  function CompactWorkCard(props) {
+    const item = props.item;
+    const due = getDueDescriptor(item);
+
+    return h(
+      "button",
+      {
+        type: "button",
+        className: `workspace-work-card${props.selected ? " active" : ""}`,
+        onClick: props.onSelect,
+        disabled: props.disabled,
+        "aria-pressed": props.selected ? "true" : "false",
+      },
+      h(
+        "div",
+        { className: "workspace-work-top" },
+        h("strong", { className: "workspace-work-name" }, item.tcrm_name || "Untitled work"),
+        h(MetaPill, { tone: due.tone, label: due.label })
+      ),
+      h(
+        "div",
+        { className: "workspace-work-subtitle" },
+        `${getClientName(item)} • ${getTypeLabel(item)}`
+      ),
+      h(
+        "div",
+        { className: "workspace-work-pills" },
+        h(MetaPill, {
+          tone: getStatusToneClass(item.tcrm_status),
+          label: getStatusLabel(item),
+        }),
+        h(MetaPill, {
+          tone: getPriorityToneClass(item.tcrm_priorityority),
+          label: getPriorityLabel(item),
+        }),
+        h(MetaPill, {
+          tone: "neutral",
+          label: `${countNotesInDescription(item.tcrm_description)} notes`,
+        })
+      ),
+      h(
+        "p",
+        { className: "workspace-work-preview" },
+        getDescriptionPreview(item.tcrm_description, 120)
+      )
+    );
+  }
+
+  function LegacyWorkspaceApp() {
+    const xrmRef = useRef(null);
+    if (!xrmRef.current) {
+      xrmRef.current = getXrm();
+    }
+
+    const xrm = xrmRef.current;
+    const noteRefs = useRef({});
+
+    const [entitySets, setEntitySets] = useState(DEFAULT_ENTITY_SETS);
+    const [lookupSchema, setLookupSchema] = useState(DEFAULT_LOOKUP_SCHEMA);
+    const [companies, setCompanies] = useState([]);
+    const [clients, setClients] = useState([]);
+    const [workSchedules, setWorkSchedules] = useState([]);
+    const [form, setForm] = useState({
+      ...DEFAULT_FORM,
+      description: "",
+    });
+    const [notes, setNotes] = useState([]);
+    const [alert, setAlert] = useState(null);
+    const [dateRange, setDateRange] = useState("all");
+    const [customFrom, setCustomFrom] = useState("");
+    const [customTo, setCustomTo] = useState("");
+    const [statusFilter, setStatusFilter] = useState("active");
+    const [companySearch, setCompanySearch] = useState("");
+    const [selectedCompanyId, setSelectedCompanyId] = useState("");
+    const [selectedId, setSelectedId] = useState("");
+    const [selectedRecord, setSelectedRecord] = useState(null);
+    const [panelMode, setPanelMode] = useState("empty");
+    const [loading, setLoading] = useState({
+      companies: false,
+      clients: false,
+      workSchedules: false,
+      saving: false,
+      metadata: false,
+    });
+
+    function buildFormFromRecord(record) {
+      return {
+        name: record.tcrm_name || "",
+        description: record.tcrm_description || "",
+        startDate: toLocalInputValue(record.tcrm_startdate),
+        endDate: toLocalInputValue(record.tcrm_enddate),
+        eta: toLocalInputValue(record.tcrm_eta),
+        companyId: normalizeGuid(record._tcrm_company_value),
+        clientId: normalizeGuid(record._tcrm_client_value),
+        priority:
+          record.tcrm_priorityority !== null &&
+          record.tcrm_priorityority !== undefined
+            ? String(record.tcrm_priorityority)
+            : DEFAULT_FORM.priority,
+        status:
+          record.tcrm_status !== null && record.tcrm_status !== undefined
+            ? String(record.tcrm_status)
+            : DEFAULT_FORM.status,
+        type:
+          record.tcrm_type !== null && record.tcrm_type !== undefined
+            ? String(record.tcrm_type)
+            : DEFAULT_FORM.type,
+      };
+    }
+
+    function resetNotesFromDescription(description) {
+      setNotes(parseNotesFromDescription(description));
+    }
+
+    function setNoteRef(noteId, node) {
+      if (node) {
+        noteRefs.current[noteId] = node;
+        autoResizeTextarea(node);
+        return;
+      }
+      delete noteRefs.current[noteId];
+    }
+
+    async function retrieveAllRecords(entityName, query) {
+      const result = await xrm.WebApi.retrieveMultipleRecords(entityName, query);
+      const entities = [].concat(result.entities || []);
+      let nextLink = result.nextLink;
+
+      while (nextLink) {
+        const nextResult = await xrm.WebApi.retrieveMultipleRecords(
+          entityName,
+          nextLink
+        );
+        entities.push(...(nextResult.entities || []));
+        nextLink = nextResult.nextLink;
+      }
+
+      return entities;
+    }
+
+    async function loadEntitySets() {
+      if (!xrm || !xrm.Utility || !xrm.Utility.getEntityMetadata) {
+        return;
+      }
+
+      setLoading((prev) => ({ ...prev, metadata: true }));
+      try {
+        const results = await Promise.all([
+          xrm.Utility.getEntityMetadata("tcrm_workschedule", [
+            "tcrm_company",
+            "tcrm_client",
+          ]),
+          xrm.Utility.getEntityMetadata("tcrm_company", ["tcrm_companyid"]),
+          xrm.Utility.getEntityMetadata("tcrm_client", ["tcrm_clientid"]),
+        ]);
+
+        const workMetadata = results[0] || {};
+        const attributes = workMetadata.Attributes || [];
+        const companyAttribute = attributes.find(
+          (attribute) => attribute.LogicalName === "tcrm_company"
+        );
+        const clientAttribute = attributes.find(
+          (attribute) => attribute.LogicalName === "tcrm_client"
+        );
+
+        setEntitySets({
+          workSchedule:
+            workMetadata.EntitySetName || DEFAULT_ENTITY_SETS.workSchedule,
+          company: results[1].EntitySetName || DEFAULT_ENTITY_SETS.company,
+          client: results[2].EntitySetName || DEFAULT_ENTITY_SETS.client,
+        });
+
+        setLookupSchema({
+          company: companyAttribute
+            ? companyAttribute.SchemaName
+            : DEFAULT_LOOKUP_SCHEMA.company,
+          client: clientAttribute
+            ? clientAttribute.SchemaName
+            : DEFAULT_LOOKUP_SCHEMA.client,
+        });
+      } catch (error) {
+        console.warn("Failed to read entity set names.", error);
+      } finally {
+        setLoading((prev) => ({ ...prev, metadata: false }));
+      }
+    }
+
+    async function loadCompanies() {
+      setLoading((prev) => ({ ...prev, companies: true }));
+      try {
+        const query =
+          "?$select=tcrm_companyid,tcrm_name&$filter=" +
+          encodeURIComponent("statecode eq 0") +
+          "&$orderby=tcrm_name asc";
+        const items = (await retrieveAllRecords("tcrm_company", query)).map(
+          (item) => ({
+            id: normalizeGuid(item.tcrm_companyid),
+            name: item.tcrm_name || "(No name)",
+          })
+        );
+        setCompanies(items);
+        return items;
+      } catch (error) {
+        setAlert({
+          type: "error",
+          text: `Failed to load companies. ${getErrorMessage(error)}`,
+        });
+        return [];
+      } finally {
+        setLoading((prev) => ({ ...prev, companies: false }));
+      }
+    }
+
+    async function loadClients(companyId) {
+      setLoading((prev) => ({ ...prev, clients: true }));
+      try {
+        const filterParts = ["statecode eq 0"];
+        if (companyId) {
+          filterParts.push(`_tcrm_client_value eq ${normalizeGuid(companyId)}`);
+        }
+        const query =
+          "?$select=tcrm_clientid,tcrm_name,_tcrm_client_value&$filter=" +
+          encodeURIComponent(filterParts.join(" and ")) +
+          "&$orderby=tcrm_name asc";
+        const items = (await retrieveAllRecords("tcrm_client", query)).map(
+          (item) => ({
+            id: normalizeGuid(item.tcrm_clientid),
+            name: item.tcrm_name || "(No name)",
+          })
+        );
+        setClients(items);
+        return items;
+      } catch (error) {
+        setAlert({
+          type: "error",
+          text: `Failed to load clients. ${getErrorMessage(error)}`,
+        });
+        return [];
+      } finally {
+        setLoading((prev) => ({ ...prev, clients: false }));
+      }
+    }
+
+    async function loadWorkSchedules(filters = {}) {
+      const {
+        rangeKey = dateRange,
+        customFrom: customFromValue = customFrom,
+        customTo: customToValue = customTo,
+      } = filters;
+      setLoading((prev) => ({ ...prev, workSchedules: true }));
+      try {
+        const filterParts = ["statecode eq 0"];
+        const range = getDateRange(rangeKey, customFromValue, customToValue);
+
+        if (range.start && range.end) {
+          const rangeStartIso = toIso(range.start);
+          const rangeEndIso = toIso(range.end);
+          filterParts.push(
+            `(tcrm_startdate le ${rangeEndIso} or tcrm_startdate eq null)`
+          );
+          filterParts.push(
+            `(tcrm_enddate ge ${rangeStartIso} or tcrm_enddate eq null)`
+          );
+        }
+
+        const query =
+          "?$select=tcrm_workscheduleid,tcrm_name,tcrm_status,tcrm_priorityority," +
+          "tcrm_startdate,tcrm_enddate,tcrm_eta,tcrm_description,tcrm_type," +
+          "_tcrm_company_value,_tcrm_client_value" +
+          "&$filter=" +
+          encodeURIComponent(filterParts.join(" and ")) +
+          "&$orderby=createdon desc&$top=250";
+        const records = await retrieveAllRecords("tcrm_workschedule", query);
+        setWorkSchedules(records || []);
+        return records || [];
+      } catch (error) {
+        setAlert({
+          type: "error",
+          text: `Failed to load work schedules. ${getErrorMessage(error)}`,
+        });
+        return [];
+      } finally {
+        setLoading((prev) => ({ ...prev, workSchedules: false }));
+      }
+    }
+
+    useEffect(() => {
+      if (!xrm || !xrm.WebApi) {
+        setAlert({
+          type: "error",
+          text: "Xrm context not available. Load this page inside Dynamics 365.",
+        });
+        return;
+      }
+
+      loadEntitySets();
+      loadCompanies();
+      loadClients("");
+    }, [xrm]);
+
+    useEffect(() => {
+      if (!xrm || !xrm.WebApi) {
+        return;
+      }
+      loadWorkSchedules({
+        rangeKey: dateRange,
+        customFrom,
+        customTo,
+      });
+    }, [xrm, dateRange, customFrom, customTo]);
+
+    useEffect(() => {
+      if (!xrm || !xrm.WebApi) {
+        return;
+      }
+      loadClients(form.companyId);
+    }, [xrm, form.companyId]);
+
+    useEffect(() => {
+      notes.forEach((note) => {
+        const node = noteRefs.current[note.id];
+        if (node) {
+          autoResizeTextarea(node);
+        }
+      });
+    }, [notes]);
+
+    const groupedCompanies = buildCompanyGroups(workSchedules);
+    const visibleCompanies = groupedCompanies.filter((group) =>
+      group.name.toLowerCase().includes(companySearch.trim().toLowerCase())
+    );
+    const selectedCompanyGroup =
+      groupedCompanies.find((group) => group.id === selectedCompanyId) || null;
+    const filteredCompanyRecords = selectedCompanyGroup
+      ? selectedCompanyGroup.records.filter((item) =>
+          matchesStatusFilter(item, statusFilter)
+        )
+      : [];
+
+    useEffect(() => {
+      if (!selectedCompanyId || panelMode === "create") {
+        return;
+      }
+      const stillExists = groupedCompanies.some(
+        (group) => group.id === selectedCompanyId
+      );
+      if (!stillExists) {
+        setSelectedCompanyId("");
+        setSelectedId("");
+        setSelectedRecord(null);
+        setPanelMode("empty");
+      }
+    }, [groupedCompanies, panelMode, selectedCompanyId]);
+
+    useEffect(() => {
+      if (!selectedId) {
+        return;
+      }
+      const current = workSchedules.find(
+        (item) => normalizeGuid(item.tcrm_workscheduleid) === normalizeGuid(selectedId)
+      );
+      if (!current) {
+        setSelectedId("");
+        setSelectedRecord(null);
+        if (panelMode === "edit") {
+          setPanelMode(selectedCompanyId ? "company" : "empty");
+        }
+        return;
+      }
+      setSelectedRecord(current);
+      setSelectedCompanyId(getCompanyKey(current));
+    }, [panelMode, selectedCompanyId, selectedId, workSchedules]);
+
+    useEffect(() => {
+      if (panelMode !== "edit" || !selectedId) {
+        return;
+      }
+      const stillVisible = filteredCompanyRecords.some(
+        (item) => normalizeGuid(item.tcrm_workscheduleid) === normalizeGuid(selectedId)
+      );
+      if (!stillVisible) {
+        setSelectedId("");
+        setPanelMode(selectedCompanyId ? "company" : "empty");
+      }
+    }, [filteredCompanyRecords, panelMode, selectedCompanyId, selectedId]);
+
+    function handleSelectCompany(group) {
+      setSelectedCompanyId(group.id);
+      setAlert(null);
+      if (panelMode === "create") {
+        setForm((prev) => ({
+          ...prev,
+          companyId: group.id === UNASSIGNED_COMPANY_ID ? "" : group.id,
+          clientId: "",
+        }));
+        return;
+      }
+      setSelectedId("");
+      setSelectedRecord(null);
+      setPanelMode("company");
+    }
+
+    function handleSelectRecord(record) {
+      setSelectedCompanyId(getCompanyKey(record));
+      setSelectedId(record.tcrm_workscheduleid);
+      setSelectedRecord(record);
+      setPanelMode("edit");
+      setForm(buildFormFromRecord(record));
+      resetNotesFromDescription(record.tcrm_description || "");
+      setAlert(null);
+    }
+
+    function handleNewWork() {
+      setPanelMode("create");
+      setSelectedId("");
+      setSelectedRecord(null);
+      setForm({
+        ...DEFAULT_FORM,
+        description: "",
+        companyId:
+          selectedCompanyId && selectedCompanyId !== UNASSIGNED_COMPANY_ID
+            ? selectedCompanyId
+            : "",
+      });
+      setNotes([]);
+      setAlert(null);
+    }
+
+    function handleRefresh() {
+      setAlert(null);
+      loadCompanies();
+      loadWorkSchedules({
+        rangeKey: dateRange,
+        customFrom,
+        customTo,
+      });
+      loadClients(form.companyId || "");
+    }
+
+    function handleChange(event) {
+      const { name, value } = event.target;
+      setForm((prev) => {
+        const next = { ...prev, [name]: value };
+        if (name === "companyId") {
+          next.clientId = "";
+        }
+        return next;
+      });
+      if (name === "companyId") {
+        setSelectedCompanyId(normalizeGuid(value));
+      }
+    }
+
+    function handleFormReset() {
+      if (panelMode === "create") {
+        setForm({
+          ...DEFAULT_FORM,
+          description: "",
+          companyId:
+            selectedCompanyId && selectedCompanyId !== UNASSIGNED_COMPANY_ID
+              ? selectedCompanyId
+              : "",
+        });
+        setNotes([]);
+        return;
+      }
+      if (selectedRecord) {
+        setForm(buildFormFromRecord(selectedRecord));
+        resetNotesFromDescription(selectedRecord.tcrm_description || "");
+      }
+    }
+
+    function handleAddNote() {
+      const newNote = createEmptyNote();
+      setNotes((prev) => [newNote].concat(prev));
+      window.setTimeout(() => {
+        const node = noteRefs.current[newNote.id];
+        if (node) {
+          node.focus();
+          autoResizeTextarea(node);
+        }
+      }, 0);
+    }
+
+    function handleNoteInput(noteId, event) {
+      const text = event.target.value;
+      autoResizeTextarea(event.target);
+      setNotes((prev) =>
+        prev.map((note) =>
+          note.id === noteId ? { ...note, text } : note
+        )
+      );
+    }
+
+    function handleNoteStatusChange(noteId, event) {
+      const value = event.target.value;
+      setNotes((prev) =>
+        prev.map((note) =>
+          note.id === noteId ? { ...note, status: value } : note
+        )
+      );
+    }
+
+    function handleRemoveNote(noteId) {
+      setNotes((prev) => prev.filter((note) => note.id !== noteId));
+    }
+
+    function buildPayload(mode) {
+      const payload = {};
+      const name = String(form.name || "").trim();
+      const description = buildDescriptionFromNotes(notes);
+      const descriptionText = getPlainTextFromHtml(description).trim();
+
+      if (name) {
+        payload.tcrm_name = name;
+      } else if (mode === "create") {
+        const companyLabel = getOptionLabel(companies, form.companyId, "Work");
+        payload.tcrm_name = `${companyLabel} task ${new Date().toLocaleDateString()}`;
+      }
+
+      if (descriptionText) {
+        payload.tcrm_description = description;
+      } else if (mode === "update") {
+        payload.tcrm_description = null;
+      }
+
+      if (form.startDate) {
+        const iso = toIso(form.startDate);
+        if (iso) {
+          payload.tcrm_startdate = iso;
+        }
+      } else if (mode === "update") {
+        payload.tcrm_startdate = null;
+      }
+
+      if (form.endDate) {
+        const iso = toIso(form.endDate);
+        if (iso) {
+          payload.tcrm_enddate = iso;
+        }
+      } else if (mode === "update") {
+        payload.tcrm_enddate = null;
+      }
+
+      if (form.eta) {
+        const iso = toIso(form.eta);
+        if (iso) {
+          payload.tcrm_eta = iso;
+        }
+      } else if (mode === "update") {
+        payload.tcrm_eta = null;
+      }
+
+      if (form.priority) {
+        payload.tcrm_priorityority = Number(form.priority);
+      }
+      if (form.status) {
+        payload.tcrm_status = Number(form.status);
+      }
+      if (form.type) {
+        payload.tcrm_type = Number(form.type);
+      }
+
+      const companyId = normalizeGuid(form.companyId);
+      const clientId = normalizeGuid(form.clientId);
+
+      if (companyId) {
+        payload[`${lookupSchema.company}@odata.bind`] =
+          "/" + entitySets.company + "(" + companyId + ")";
+      }
+      if (clientId) {
+        payload[`${lookupSchema.client}@odata.bind`] =
+          "/" + entitySets.client + "(" + clientId + ")";
+      }
+
+      return payload;
+    }
+
+    async function handleCreate(event) {
+      event.preventDefault();
+      setAlert(null);
+
+      if (!xrm || !xrm.WebApi) {
+        setAlert({
+          type: "error",
+          text: "Xrm context not available. Load this page inside Dynamics 365.",
+        });
+        return;
+      }
+
+      setLoading((prev) => ({ ...prev, saving: true }));
+      try {
+        const payload = buildPayload("create");
+        const result = await xrm.WebApi.createRecord("tcrm_workschedule", payload);
+        const records = await loadWorkSchedules({
+          rangeKey: dateRange,
+          customFrom,
+          customTo,
+        });
+        const createdRecord = records.find(
+          (item) => normalizeGuid(item.tcrm_workscheduleid) === normalizeGuid(result.id)
+        );
+
+        if (createdRecord) {
+          handleSelectRecord(createdRecord);
+        } else if (form.companyId) {
+          setSelectedCompanyId(normalizeGuid(form.companyId));
+          setPanelMode("company");
+        } else {
+          setPanelMode("empty");
+        }
+
+        setAlert({ type: "success", text: "Work schedule created." });
+      } catch (error) {
+        setAlert({
+          type: "error",
+          text: `Failed to create work schedule. ${getErrorMessage(error)}`,
+        });
+      } finally {
+        setLoading((prev) => ({ ...prev, saving: false }));
+      }
+    }
+
+    async function handleUpdate(event) {
+      event.preventDefault();
+      setAlert(null);
+
+      if (!xrm || !xrm.WebApi) {
+        setAlert({
+          type: "error",
+          text: "Xrm context not available. Load this page inside Dynamics 365.",
+        });
+        return;
+      }
+
+      if (!selectedId) {
+        setAlert({ type: "error", text: "Select a work item to update." });
+        return;
+      }
+
+      setLoading((prev) => ({ ...prev, saving: true }));
+      try {
+        const payload = buildPayload("update");
+        await xrm.WebApi.updateRecord("tcrm_workschedule", selectedId, payload);
+        const records = await loadWorkSchedules({
+          rangeKey: dateRange,
+          customFrom,
+          customTo,
+        });
+        const updatedRecord = records.find(
+          (item) => normalizeGuid(item.tcrm_workscheduleid) === normalizeGuid(selectedId)
+        );
+        if (updatedRecord) {
+          handleSelectRecord(updatedRecord);
+        }
+        setAlert({ type: "success", text: "Work schedule updated." });
+      } catch (error) {
+        setAlert({
+          type: "error",
+          text: `Failed to update work schedule. ${getErrorMessage(error)}`,
+        });
+      } finally {
+        setLoading((prev) => ({ ...prev, saving: false }));
+      }
+    }
+
+    const formDisabled = !xrm || loading.saving;
+    const saveLabel = loading.saving
+      ? "Saving..."
+      : panelMode === "create"
+      ? "Create Work"
+      : "Update Work";
+
+    const companyOptions = companies.map((company) =>
+      h("option", { key: company.id, value: company.id }, company.name)
+    );
+    const clientOptions = clients.map((client) =>
+      h("option", { key: client.id, value: client.id }, client.name)
+    );
+
+    const currentCompanyName = form.companyId
+      ? getOptionLabel(
+          companies,
+          form.companyId,
+          selectedRecord ? getCompanyName(selectedRecord) : "Selected company"
+        )
+      : panelMode === "company" && selectedCompanyGroup
+      ? selectedCompanyGroup.name
+      : panelMode === "edit" && selectedRecord
+      ? getCompanyName(selectedRecord)
+      : "No company selected";
+
+    const currentClientName =
+      panelMode === "company" && selectedCompanyGroup
+        ? getCompanyClientSummary(selectedCompanyGroup)
+        : form.clientId
+        ? getOptionLabel(
+            clients,
+            form.clientId,
+            selectedRecord ? getClientName(selectedRecord) : "Selected client"
+          )
+        : panelMode === "edit" && selectedRecord
+        ? getClientName(selectedRecord)
+        : "No client";
+
+    const currentStatusLabel =
+      panelMode === "company" && selectedCompanyGroup
+        ? selectedCompanyGroup.activeCount
+          ? `${selectedCompanyGroup.activeCount} active`
+          : "No active work"
+        : STATUS_LABELS[form.status] || "Open";
+
+    const currentPriorityLabel =
+      panelMode === "company" && selectedCompanyGroup
+        ? selectedCompanyGroup.records[0]
+          ? getPriorityLabel(selectedCompanyGroup.records[0])
+          : "No priority"
+        : PRIORITY_LABELS[form.priority] || "Medium";
+
+    const currentDateLabel =
+      panelMode === "company" && selectedCompanyGroup
+        ? selectedCompanyGroup.records[0]
+          ? formatShortDate(getTargetDate(selectedCompanyGroup.records[0])) || "No ETA"
+          : "No ETA"
+        : formatShortDate(form.eta || form.endDate || form.startDate) || "Not set";
+
+    const formContent =
+      panelMode === "create" || panelMode === "edit"
+        ? h(
+            "form",
+            {
+              id: "workspace-work-form",
+              className: "workspace-form",
+              onSubmit: panelMode === "create" ? handleCreate : handleUpdate,
+            },
+            h(
+              "div",
+              { className: "workspace-form-grid" },
+              h(
+                Field,
+                {
+                  id: "workspace-name",
+                  label: "Work Name",
+                  hint: "If blank, a default name is generated on save.",
+                  full: true,
+                },
+                h("input", {
+                  id: "workspace-name",
+                  name: "name",
+                  type: "text",
+                  value: form.name,
+                  onChange: handleChange,
+                  disabled: formDisabled,
+                  placeholder: "Enter work name",
+                })
+              ),
+              h(
+                Field,
+                { id: "workspace-company", label: "Company" },
+                h(
+                  "select",
+                  {
+                    id: "workspace-company",
+                    name: "companyId",
+                    value: form.companyId,
+                    onChange: handleChange,
+                    disabled: formDisabled || loading.companies,
+                  },
+                  h(
+                    "option",
+                    { value: "" },
+                    loading.companies ? "Loading companies..." : "No company"
+                  ),
+                  companyOptions
+                )
+              ),
+              h(
+                Field,
+                {
+                  id: "workspace-client",
+                  label: "Client",
+                  hint: form.companyId ? "Filtered by company" : "Showing all active clients",
+                },
+                h(
+                  "select",
+                  {
+                    id: "workspace-client",
+                    name: "clientId",
+                    value: form.clientId,
+                    onChange: handleChange,
+                    disabled: formDisabled || loading.clients,
+                  },
+                  h(
+                    "option",
+                    { value: "" },
+                    loading.clients ? "Loading clients..." : "No client"
+                  ),
+                  clientOptions
+                )
+              ),
+              h(
+                Field,
+                { id: "workspace-type", label: "Type" },
+                h(
+                  "select",
+                  {
+                    id: "workspace-type",
+                    name: "type",
+                    value: form.type,
+                    onChange: handleChange,
+                    disabled: formDisabled,
+                  },
+                  TYPE_OPTIONS.map((option) =>
+                    h("option", { key: option.value, value: option.value }, option.label)
+                  )
+                )
+              ),
+              h(
+                Field,
+                { id: "workspace-status", label: "Status" },
+                h(
+                  "select",
+                  {
+                    id: "workspace-status",
+                    name: "status",
+                    value: form.status,
+                    onChange: handleChange,
+                    disabled: formDisabled,
+                  },
+                  STATUS_OPTIONS.map((option) =>
+                    h("option", { key: option.value, value: option.value }, option.label)
+                  )
+                )
+              ),
+              h(
+                Field,
+                { id: "workspace-priority", label: "Priority" },
+                h(
+                  "select",
+                  {
+                    id: "workspace-priority",
+                    name: "priority",
+                    value: form.priority,
+                    onChange: handleChange,
+                    disabled: formDisabled,
+                  },
+                  PRIORITY_OPTIONS.map((option) =>
+                    h("option", { key: option.value, value: option.value }, option.label)
+                  )
+                )
+              ),
+              h(
+                Field,
+                { id: "workspace-start", label: "Start Date" },
+                h("input", {
+                  id: "workspace-start",
+                  name: "startDate",
+                  type: "datetime-local",
+                  value: form.startDate,
+                  onChange: handleChange,
+                  disabled: formDisabled,
+                })
+              ),
+              h(
+                Field,
+                { id: "workspace-end", label: "End Date" },
+                h("input", {
+                  id: "workspace-end",
+                  name: "endDate",
+                  type: "datetime-local",
+                  value: form.endDate,
+                  onChange: handleChange,
+                  disabled: formDisabled,
+                })
+              ),
+              h(
+                Field,
+                { id: "workspace-eta", label: "ETA" },
+                h("input", {
+                  id: "workspace-eta",
+                  name: "eta",
+                  type: "datetime-local",
+                  value: form.eta,
+                  onChange: handleChange,
+                  disabled: formDisabled,
+                })
+              )
+            ),
+            h(
+              "section",
+              { className: "workspace-notes-section" },
+              h(
+                "div",
+                { className: "workspace-section-header" },
+                h(
+                  "div",
+                  null,
+                  h("p", { className: "workspace-eyebrow" }, "Inline Notes"),
+                  h("h3", null, "Description and work log")
+                ),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn-secondary",
+                    onClick: handleAddNote,
+                    disabled: formDisabled,
+                  },
+                  "+ Note"
+                )
+              ),
+              notes.length
+                ? h(
+                    "div",
+                    { className: "workspace-notes-list" },
+                    notes.map((note) =>
+                      h(
+                        "div",
+                        {
+                          key: note.id,
+                          className: `workspace-note-row tone-${getNoteToneClass(note.status)}`,
+                        },
+                        h("textarea", {
+                          className: "workspace-note-input",
+                          value: note.text,
+                          onChange: (event) => handleNoteInput(note.id, event),
+                          placeholder: "Write a note",
+                          disabled: formDisabled,
+                          rows: 3,
+                          ref: (node) => setNoteRef(note.id, node),
+                        }),
+                        h(
+                          "div",
+                          { className: "workspace-note-side" },
+                          h(
+                            "select",
+                            {
+                              className: "workspace-note-status",
+                              value: note.status,
+                              onChange: (event) =>
+                                handleNoteStatusChange(note.id, event),
+                              disabled: formDisabled,
+                            },
+                            NOTE_STATUS_OPTIONS.map((option) =>
+                              h(
+                                "option",
+                                { key: option.value, value: option.value },
+                                option.label
+                              )
+                            )
+                          ),
+                          h(
+                            "button",
+                            {
+                              type: "button",
+                              className: "workspace-note-delete",
+                              onClick: () => handleRemoveNote(note.id),
+                              disabled: formDisabled,
+                              "aria-label": "Delete note",
+                            },
+                            "Delete"
+                          )
+                        )
+                      )
+                    )
+                  )
+                : h(
+                    "div",
+                    { className: "workspace-inline-empty" },
+                    "No notes yet. Click + Note to add the first description box."
+                  )
+            )
+          )
+        : h(
+            "div",
+            { className: "workspace-empty-state" },
+            panelMode === "company" && selectedCompanyGroup
+              ? "Select a work item above or click + Work to create a new item."
+              : "Select a company from the left or click + Work to create a new item."
+          );
+
+    return h(
+      "div",
+      { className: "workspace-app" },
+      h(
+        "header",
+        { className: "workspace-app-header" },
+        h("h1", { className: "workspace-title" }, "Time Management"),
+        h(
+          "div",
+          { className: "workspace-header-actions" },
+          h(
+            "button",
+            {
+              type: "button",
+              className: "btn-secondary",
+              onClick: handleRefresh,
+              disabled: !xrm || loading.workSchedules || loading.companies,
+            },
+            loading.workSchedules || loading.companies ? "Refreshing..." : "Refresh"
+          ),
+          h(
+            "button",
+            {
+              type: "button",
+              className: "btn-primary",
+              onClick: handleNewWork,
+              disabled: formDisabled,
+            },
+            "+ Work"
+          )
+        )
+      ),
+      h(
+        "div",
+        { className: "workspace-shell" },
+        h(
+          "aside",
+          { className: "workspace-left-pane" },
+          h(
+            "div",
+            { className: "workspace-filters" },
+            h(
+              "div",
+              { className: "workspace-filter-row" },
+              h(
+                Field,
+                { id: "workspace-date-range", label: "Date" },
+                h(
+                  "select",
+                  {
+                    id: "workspace-date-range",
+                    value: dateRange,
+                    onChange: (event) => setDateRange(event.target.value),
+                    disabled: !xrm || loading.workSchedules,
+                  },
+                  DATE_RANGE_OPTIONS.map((option) =>
+                    h("option", { key: option.value, value: option.value }, option.label)
+                  )
+                )
+              ),
+              h(
+                Field,
+                { id: "workspace-status-filter", label: "Status" },
+                h(
+                  "select",
+                  {
+                    id: "workspace-status-filter",
+                    value: statusFilter,
+                    onChange: (event) => setStatusFilter(event.target.value),
+                    disabled: !xrm || loading.workSchedules,
+                  },
+                  STATUS_FILTER_OPTIONS.map((option) =>
+                    h("option", { key: option.value, value: option.value }, option.label)
+                  )
+                )
+              )
+            ),
+            dateRange === "custom"
+              ? h(
+                  "div",
+                  { className: "workspace-filter-row" },
+                  h(
+                    Field,
+                    { id: "workspace-from-date", label: "From" },
+                    h("input", {
+                      id: "workspace-from-date",
+                      type: "date",
+                      value: customFrom,
+                      onChange: (event) => setCustomFrom(event.target.value),
+                      disabled: !xrm || loading.workSchedules,
+                      max: customTo || undefined,
+                    })
+                  ),
+                  h(
+                    Field,
+                    { id: "workspace-to-date", label: "To" },
+                    h("input", {
+                      id: "workspace-to-date",
+                      type: "date",
+                      value: customTo,
+                      onChange: (event) => setCustomTo(event.target.value),
+                      disabled: !xrm || loading.workSchedules,
+                      min: customFrom || undefined,
+                    })
+                  )
+                )
+              : null,
+            h(
+              Field,
+              {
+                id: "workspace-company-search",
+                label: "Company",
+                hint: `${visibleCompanies.length} visible`,
+              },
+              h("input", {
+                id: "workspace-company-search",
+                type: "search",
+                value: companySearch,
+                onChange: (event) => setCompanySearch(event.target.value),
+                placeholder: "Search company",
+                disabled: !xrm || loading.workSchedules,
+              })
+            )
+          ),
+          h(
+            "div",
+            { className: "workspace-company-list" },
+            !visibleCompanies.length
+              ? h(
+                  "div",
+                  { className: "workspace-empty-state compact" },
+                  "No companies available for the current filters."
+                )
+              : visibleCompanies.map((group) =>
+                  h(CompactCompanyCard, {
+                    key: group.id,
+                    group,
+                    selected: group.id === selectedCompanyId,
+                    disabled: !xrm || loading.saving,
+                    onSelect: () => handleSelectCompany(group),
+                  })
+                )
+          )
+        ),
+        h(
+          "main",
+          { className: "workspace-right-pane" },
+          h(
+            "section",
+            { className: "workspace-summary-card" },
+            h(
+              "div",
+              { className: "workspace-summary-copy" },
+              h(
+                "p",
+                { className: "workspace-eyebrow" },
+                panelMode === "empty" ? "Workspace" : "Selected Context"
+              ),
+              h(
+                "h2",
+                null,
+                panelMode === "create"
+                  ? "Create Work"
+                  : panelMode === "edit"
+                  ? form.name || "Update Work"
+                  : selectedCompanyGroup
+                  ? selectedCompanyGroup.name
+                  : "Time Management"
+              ),
+              h(
+                "p",
+                { className: "workspace-summary-text" },
+                panelMode === "empty"
+                  ? "Select a company from the left or click + Work to create a new item."
+                  : panelMode === "company"
+                  ? "Choose a work item below. The editor opens only when you explicitly select one."
+                  : panelMode === "create"
+                  ? "Create a new work item with inline notes."
+                  : "Update the selected work item without leaving this page."
+              )
+            ),
+            h(
+              "div",
+              { className: "workspace-summary-pills" },
+              h(MetaPill, {
+                tone: "neutral",
+                icon: "company",
+                label: currentCompanyName,
+              }),
+              h(MetaPill, {
+                tone: "neutral",
+                icon: "client",
+                label: currentClientName,
+              }),
+              h(MetaPill, {
+                tone:
+                  panelMode === "company"
+                    ? selectedCompanyGroup && selectedCompanyGroup.activeCount
+                      ? "teal"
+                      : "neutral"
+                    : getStatusToneClass(form.status),
+                icon: "status",
+                label: currentStatusLabel,
+              }),
+              h(MetaPill, {
+                tone:
+                  panelMode === "company"
+                    ? selectedCompanyGroup && selectedCompanyGroup.records[0]
+                      ? getPriorityToneClass(
+                          selectedCompanyGroup.records[0].tcrm_priorityority
+                        )
+                      : "neutral"
+                    : getPriorityToneClass(form.priority),
+                icon: "spark",
+                label: currentPriorityLabel,
+              }),
+              h(MetaPill, {
+                tone: "neutral",
+                icon: "clock",
+                label: currentDateLabel,
+              })
+            ),
+            panelMode === "create" || panelMode === "edit"
+              ? h(
+                  "div",
+                  { className: "workspace-summary-actions" },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn-secondary",
+                      onClick: handleFormReset,
+                      disabled: formDisabled,
+                    },
+                    "Reset"
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "submit",
+                      className: "btn-primary",
+                      form: "workspace-work-form",
+                      disabled: formDisabled,
+                    },
+                    saveLabel
+                  )
+                )
+              : null
+          ),
+          alert
+            ? h(
+                "div",
+                { className: `workspace-alert ${alert.type}` },
+                alert.text
+              )
+            : null,
+          selectedCompanyGroup
+            ? h(
+                "section",
+                { className: "workspace-card" },
+                h(
+                  "div",
+                  { className: "workspace-section-header" },
+                  h(
+                    "div",
+                    null,
+                    h("p", { className: "workspace-eyebrow" }, "Work Items"),
+                    h("h3", null, `${selectedCompanyGroup.name} selector`)
+                  ),
+                  h(
+                    "span",
+                    { className: "workspace-count" },
+                    `${filteredCompanyRecords.length} shown`
+                  )
+                ),
+                filteredCompanyRecords.length
+                  ? h(
+                      "div",
+                      { className: "workspace-work-list" },
+                      filteredCompanyRecords.map((item) =>
+                        h(CompactWorkCard, {
+                          key: item.tcrm_workscheduleid,
+                          item,
+                          selected:
+                            normalizeGuid(item.tcrm_workscheduleid) ===
+                            normalizeGuid(selectedId),
+                          disabled: !xrm || loading.saving,
+                          onSelect: () => handleSelectRecord(item),
+                        })
+                      )
+                    )
+                  : h(
+                      "div",
+                      { className: "workspace-empty-state compact" },
+                      `No work items match ${getStatusFilterLabel(statusFilter).toLowerCase()}.`
+                    )
+              )
+            : null,
+          h("section", { className: "workspace-card workspace-editor-card" }, formContent)
+        )
+      )
+    );
+  }
+
+  function getWorkStatusChipClass(value) {
+    switch (String(value || "")) {
+      case "594500000":
+        return "status-started";
+      case "594500001":
+        return "status-in-progress";
+      case "594500002":
+        return "status-open";
+      case "594500003":
+        return "status-completed";
+      case "594500004":
+        return "status-pending";
+      default:
+        return "due-neutral";
+    }
+  }
+
+  function getWorkPriorityChipClass(value) {
+    switch (String(value || "")) {
+      case "594500000":
+        return "priority-low";
+      case "594500001":
+        return "priority-medium";
+      case "594500002":
+        return "priority-high";
+      case "594500003":
+        return "priority-critical";
+      default:
+        return "due-neutral";
+    }
+  }
+
+  function getWorkDueChipClass(tone) {
+    switch (tone) {
+      case "danger":
+        return "due-danger";
+      case "warning":
+        return "due-warning";
+      case "accent":
+        return "due-accent";
+      case "soft":
+        return "due-soft";
+      default:
+        return "due-neutral";
+    }
+  }
+
+  function getInlineNoteToneClass(value) {
+    switch (String(value || "")) {
+      case "done":
+        return "note-done";
+      case "rejected":
+        return "note-rejected";
+      case "moved-next-day":
+        return "note-moved-next-day";
+      case "not-required":
+        return "note-not-required";
+      default:
+        return "note-in-progress";
+    }
+  }
+
+  function IconGlyph(props) {
+    let children = null;
+
+    switch (props.name) {
+      case "refresh":
+        children = [
+          h("path", {
+            key: "arc",
+            d: "M19 8a7 7 0 1 0 2 5.1",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 1.8,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+          }),
+          h("path", {
+            key: "arrow",
+            d: "M19 4v4h-4",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 1.8,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+          }),
+        ];
+        break;
+      case "plus":
+        children = [
+          h("path", {
+            key: "plus",
+            d: "M12 5v14M5 12h14",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 1.8,
+            strokeLinecap: "round",
+          }),
+        ];
+        break;
+      case "trash":
+        children = [
+          h("path", {
+            key: "lid",
+            d: "M5 7h14M9 7V5h6v2",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 1.8,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+          }),
+          h("path", {
+            key: "bin",
+            d: "M8 7v11a1 1 0 0 0 1 1h6a1 1 0 0 0 1-1V7",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 1.8,
+            strokeLinecap: "round",
+            strokeLinejoin: "round",
+          }),
+          h("path", {
+            key: "lines",
+            d: "M10 11v5M14 11v5",
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 1.8,
+            strokeLinecap: "round",
+          }),
+        ];
+        break;
+      default:
+        children = [
+          h("circle", {
+            key: "fallback",
+            cx: 12,
+            cy: 12,
+            r: 7,
+            fill: "none",
+            stroke: "currentColor",
+            strokeWidth: 1.8,
+          }),
+        ];
+        break;
+    }
+
+    return h(
+      "span",
+      { className: `icon${props.small ? " small" : ""}` },
+      h(
+        "svg",
+        {
+          viewBox: "0 0 24 24",
+          "aria-hidden": "true",
+          focusable: "false",
+        },
+        children
+      )
+    );
+  }
+
+  function TopIconButton(props) {
+    return h(
+      "button",
+      {
+        type: "button",
+        className: `icon-button${props.primary ? " primary" : ""}`,
+        onClick: props.onClick,
+        disabled: props.disabled,
+        "aria-label": props.label,
+        title: props.label,
+      },
+      h(IconGlyph, { name: props.icon })
+    );
+  }
+
+  function FormField(props) {
+    return h(
+      "label",
+      {
+        className: `field${props.full ? " full" : ""}`,
+        htmlFor: props.id,
+      },
+      h("span", { className: "field-label" }, props.label),
+      props.children,
+      props.hint ? h("span", { className: "field-hint" }, props.hint) : null
+    );
+  }
+
+  function InlineChip(props) {
+    return h("span", { className: `chip ${props.className}` }, props.label);
+  }
+
+  function SummaryTile(props) {
+    return h(
+      "div",
+      { className: "editor-summary-item" },
+      h("span", { className: "editor-summary-label" }, props.label),
+      props.chipClass
+        ? h(InlineChip, { className: props.chipClass, label: props.value })
+        : h("strong", { className: "editor-summary-value" }, props.value)
+    );
+  }
+
+  function RecordListCard(props) {
+    const item = props.item;
+    const due = getDueDescriptor(item);
+    const clientName = getClientName(item, "");
+    const typeName = getTypeLabel(item);
+
+    return h(
+      "button",
+      {
+        type: "button",
+        className: `work-list-card${props.selected ? " selected" : ""}`,
+        onClick: props.onSelect,
+        disabled: props.disabled,
+        "aria-pressed": props.selected ? "true" : "false",
+      },
+      h(
+        "div",
+        { className: "work-list-card-top" },
+        h(
+          "div",
+          { className: "work-list-card-copy" },
+          h("strong", { className: "work-list-title" }, item.tcrm_name || "Untitled work"),
+          h("span", { className: "work-list-meta" }, getCompanyName(item)),
+          clientName ? h("span", { className: "work-list-meta" }, clientName) : null,
+          typeName ? h("span", { className: "work-list-meta" }, typeName) : null
+        ),
+        h(InlineChip, {
+          className: getWorkDueChipClass(due.tone),
+          label: due.label,
+        })
+      ),
+      h(
+        "div",
+        { className: "work-list-footer" },
+        h(InlineChip, {
+          className: getWorkStatusChipClass(item.tcrm_status),
+          label: getStatusLabel(item) || "Not set",
+        }),
+        h(InlineChip, {
+          className: getWorkPriorityChipClass(item.tcrm_priorityority),
+          label: getPriorityLabel(item) || "Not set",
+        })
+      )
+    );
+  }
+
+  function TimeManagementApp() {
+    const xrmRef = useRef(null);
+    if (!xrmRef.current) {
+      xrmRef.current = getXrm();
+    }
+
+    const xrm = xrmRef.current;
+    const noteRefs = useRef({});
+    const workScheduleSelect =
+      "tcrm_workscheduleid,tcrm_name,tcrm_status,tcrm_priorityority," +
+      "tcrm_startdate,tcrm_enddate,tcrm_eta,tcrm_description,tcrm_type," +
+      "_tcrm_company_value,_tcrm_client_value";
+
+    const [entitySets, setEntitySets] = useState(DEFAULT_ENTITY_SETS);
+    const [lookupSchema, setLookupSchema] = useState(DEFAULT_LOOKUP_SCHEMA);
+    const [companies, setCompanies] = useState([]);
+    const [clients, setClients] = useState([]);
+    const [workSchedules, setWorkSchedules] = useState([]);
+    const [form, setForm] = useState({ ...DEFAULT_FORM, description: "" });
+    const [notes, setNotes] = useState([]);
+    const [alert, setAlert] = useState(null);
+    const [dateRange, setDateRange] = useState("all");
+    const [customFrom, setCustomFrom] = useState("");
+    const [customTo, setCustomTo] = useState("");
+    const [statusFilter, setStatusFilter] = useState("active");
+    const [selectedId, setSelectedId] = useState("");
+    const [panelMode, setPanelMode] = useState("empty");
+    const [loading, setLoading] = useState({
+      companies: false,
+      clients: false,
+      workSchedules: false,
+      saving: false,
+      metadata: false,
+    });
+
+    function buildFormFromRecord(record) {
+      return {
+        name: record.tcrm_name || "",
+        description: record.tcrm_description || "",
+        startDate: toLocalInputValue(record.tcrm_startdate),
+        endDate: toLocalInputValue(record.tcrm_enddate),
+        eta: toLocalInputValue(record.tcrm_eta),
+        companyId: normalizeGuid(record._tcrm_company_value),
+        clientId: normalizeGuid(record._tcrm_client_value),
+        priority:
+          record.tcrm_priorityority !== null &&
+          record.tcrm_priorityority !== undefined
+            ? String(record.tcrm_priorityority)
+            : DEFAULT_FORM.priority,
+        status:
+          record.tcrm_status !== null && record.tcrm_status !== undefined
+            ? String(record.tcrm_status)
+            : DEFAULT_FORM.status,
+        type:
+          record.tcrm_type !== null && record.tcrm_type !== undefined
+            ? String(record.tcrm_type)
+            : DEFAULT_FORM.type,
+      };
+    }
+
+    function setNoteRef(noteId, node) {
+      if (node) {
+        noteRefs.current[noteId] = node;
+        autoResizeTextarea(node);
+        return;
+      }
+      delete noteRefs.current[noteId];
+    }
+
+    async function retrieveAllRecords(entityName, query) {
+      const result = await xrm.WebApi.retrieveMultipleRecords(entityName, query);
+      const entities = [].concat(result.entities || []);
+      let nextLink = result.nextLink;
+
+      while (nextLink) {
+        const nextResult = await xrm.WebApi.retrieveMultipleRecords(
+          entityName,
+          nextLink
+        );
+        entities.push(...(nextResult.entities || []));
+        nextLink = nextResult.nextLink;
+      }
+
+      return entities;
+    }
+
+    async function loadEntitySets() {
+      if (!xrm || !xrm.Utility || !xrm.Utility.getEntityMetadata) {
+        return;
+      }
+
+      setLoading((prev) => ({ ...prev, metadata: true }));
+      try {
+        const results = await Promise.all([
+          xrm.Utility.getEntityMetadata("tcrm_workschedule", [
+            "tcrm_company",
+            "tcrm_client",
+          ]),
+          xrm.Utility.getEntityMetadata("tcrm_company", ["tcrm_companyid"]),
+          xrm.Utility.getEntityMetadata("tcrm_client", ["tcrm_clientid"]),
+        ]);
+
+        const workMetadata = results[0] || {};
+        const attributes = workMetadata.Attributes || [];
+        const companyAttribute = attributes.find(
+          (attribute) => attribute.LogicalName === "tcrm_company"
+        );
+        const clientAttribute = attributes.find(
+          (attribute) => attribute.LogicalName === "tcrm_client"
+        );
+
+        setEntitySets({
+          workSchedule:
+            workMetadata.EntitySetName || DEFAULT_ENTITY_SETS.workSchedule,
+          company: results[1].EntitySetName || DEFAULT_ENTITY_SETS.company,
+          client: results[2].EntitySetName || DEFAULT_ENTITY_SETS.client,
+        });
+
+        setLookupSchema({
+          company: companyAttribute
+            ? companyAttribute.SchemaName
+            : DEFAULT_LOOKUP_SCHEMA.company,
+          client: clientAttribute
+            ? clientAttribute.SchemaName
+            : DEFAULT_LOOKUP_SCHEMA.client,
+        });
+      } catch (error) {
+        console.warn("Failed to read entity metadata.", error);
+      } finally {
+        setLoading((prev) => ({ ...prev, metadata: false }));
+      }
+    }
+
+    async function loadCompanies() {
+      setLoading((prev) => ({ ...prev, companies: true }));
+      try {
+        const query =
+          "?$select=tcrm_companyid,tcrm_name&$filter=" +
+          encodeURIComponent("statecode eq 0") +
+          "&$orderby=tcrm_name asc";
+        const items = (await retrieveAllRecords("tcrm_company", query)).map(
+          (item) => ({
+            id: normalizeGuid(item.tcrm_companyid),
+            name: item.tcrm_name || "(No name)",
+          })
+        );
+        setCompanies(items);
+        return items;
+      } catch (error) {
+        setAlert({
+          type: "error",
+          text: `Failed to load companies. ${getErrorMessage(error)}`,
+        });
+        return [];
+      } finally {
+        setLoading((prev) => ({ ...prev, companies: false }));
+      }
+    }
+
+    async function loadClients(companyId) {
+      setLoading((prev) => ({ ...prev, clients: true }));
+      try {
+        const filterParts = ["statecode eq 0"];
+        if (companyId) {
+          filterParts.push(`_tcrm_client_value eq ${normalizeGuid(companyId)}`);
+        }
+        const query =
+          "?$select=tcrm_clientid,tcrm_name,_tcrm_client_value&$filter=" +
+          encodeURIComponent(filterParts.join(" and ")) +
+          "&$orderby=tcrm_name asc";
+        const items = (await retrieveAllRecords("tcrm_client", query)).map(
+          (item) => ({
+            id: normalizeGuid(item.tcrm_clientid),
+            name: item.tcrm_name || "(No name)",
+          })
+        );
+        setClients(items);
+        return items;
+      } catch (error) {
+        setAlert({
+          type: "error",
+          text: `Failed to load clients. ${getErrorMessage(error)}`,
+        });
+        return [];
+      } finally {
+        setLoading((prev) => ({ ...prev, clients: false }));
+      }
+    }
+
+    async function loadWorkSchedules(filters = {}) {
+      const {
+        rangeKey = dateRange,
+        customFrom: customFromValue = customFrom,
+        customTo: customToValue = customTo,
+      } = filters;
+
+      setLoading((prev) => ({ ...prev, workSchedules: true }));
+      try {
+        const filterParts = ["statecode eq 0"];
+        const range = getDateRange(rangeKey, customFromValue, customToValue);
+
+        if (range.start && range.end) {
+          const rangeStartIso = toIso(range.start);
+          const rangeEndIso = toIso(range.end);
+          filterParts.push(
+            `(tcrm_startdate le ${rangeEndIso} or tcrm_startdate eq null)`
+          );
+          filterParts.push(
+            `(tcrm_enddate ge ${rangeStartIso} or tcrm_enddate eq null)`
+          );
+        }
+
+        const query =
+          "?$select=" +
+          workScheduleSelect +
+          "&$filter=" +
+          encodeURIComponent(filterParts.join(" and ")) +
+          "&$orderby=createdon desc&$top=250";
+        const records = await retrieveAllRecords("tcrm_workschedule", query);
+        setWorkSchedules(records || []);
+        return records || [];
+      } catch (error) {
+        setAlert({
+          type: "error",
+          text: `Failed to load work schedules. ${getErrorMessage(error)}`,
+        });
+        return [];
+      } finally {
+        setLoading((prev) => ({ ...prev, workSchedules: false }));
+      }
+    }
+
+    useEffect(() => {
+      if (!xrm || !xrm.WebApi) {
+        setAlert({
+          type: "error",
+          text: "Xrm context not available. Load this page inside Dynamics 365.",
+        });
+        return;
+      }
+
+      loadEntitySets();
+      loadCompanies();
+      loadClients("");
+      loadWorkSchedules({
+        rangeKey: dateRange,
+        customFrom,
+        customTo,
+      });
+    }, [xrm]);
+
+    useEffect(() => {
+      if (!xrm || !xrm.WebApi) {
+        return;
+      }
+      loadWorkSchedules({
+        rangeKey: dateRange,
+        customFrom,
+        customTo,
+      });
+    }, [xrm, dateRange, customFrom, customTo]);
+
+    useEffect(() => {
+      if (!xrm || !xrm.WebApi) {
+        return;
+      }
+      loadClients(form.companyId);
+    }, [xrm, form.companyId]);
+
+    useEffect(() => {
+      notes.forEach((note) => {
+        const node = noteRefs.current[note.id];
+        if (node) {
+          autoResizeTextarea(node);
+        }
+      });
+    }, [notes]);
+
+    const filteredRecords = sortWorkRecords(
+      workSchedules.filter((item) => matchesStatusFilter(item, statusFilter))
+    );
+
+    const selectedRecord =
+      panelMode === "edit" && selectedId
+        ? workSchedules.find(
+            (item) =>
+              normalizeGuid(item.tcrm_workscheduleid) === normalizeGuid(selectedId)
+          ) || null
+        : null;
+
+    useEffect(() => {
+      if (panelMode !== "edit" || !selectedId) {
+        return;
+      }
+
+      const stillExists = workSchedules.some(
+        (item) => normalizeGuid(item.tcrm_workscheduleid) === normalizeGuid(selectedId)
+      );
+      const stillVisible = filteredRecords.some(
+        (item) => normalizeGuid(item.tcrm_workscheduleid) === normalizeGuid(selectedId)
+      );
+
+      if (!stillExists || !stillVisible) {
+        setSelectedId("");
+        setPanelMode("empty");
+      }
+    }, [filteredRecords, panelMode, selectedId, workSchedules]);
+
+    function handleSelectRecord(record) {
+      setSelectedId(normalizeGuid(record.tcrm_workscheduleid));
+      setPanelMode("edit");
+      setForm(buildFormFromRecord(record));
+      setNotes(parseNotesFromDescription(record.tcrm_description || ""));
+      setAlert(null);
+    }
+
+    function handleNewWork() {
+      setPanelMode("create");
+      setSelectedId("");
+      setForm({ ...DEFAULT_FORM, description: "" });
+      setNotes([]);
+      setAlert(null);
+    }
+
+    async function handleRefresh() {
+      if (!xrm || !xrm.WebApi) {
+        return;
+      }
+      setAlert(null);
+      await Promise.all([
+        loadCompanies(),
+        loadClients(form.companyId || ""),
+        loadWorkSchedules({
+          rangeKey: dateRange,
+          customFrom,
+          customTo,
+        }),
+      ]);
+    }
+
+    function handleChange(event) {
+      const { name, value } = event.target;
+      setForm((prev) => {
+        const next = { ...prev, [name]: value };
+        if (name === "companyId") {
+          next.clientId = "";
+        }
+        return next;
+      });
+    }
+
+    function handleFormReset() {
+      if (panelMode === "create") {
+        setForm({ ...DEFAULT_FORM, description: "" });
+        setNotes([]);
+        return;
+      }
+      if (selectedRecord) {
+        setForm(buildFormFromRecord(selectedRecord));
+        setNotes(parseNotesFromDescription(selectedRecord.tcrm_description || ""));
+      }
+    }
+
+    function handleAddNote() {
+      const newNote = createEmptyNote();
+      setNotes((prev) => [newNote].concat(prev));
+      window.setTimeout(() => {
+        const node = noteRefs.current[newNote.id];
+        if (node) {
+          node.focus();
+          autoResizeTextarea(node);
+        }
+      }, 0);
+    }
+
+    function handleNoteInput(noteId, event) {
+      autoResizeTextarea(event.target);
+      const text = event.target.value;
+      setNotes((prev) =>
+        prev.map((note) => (note.id === noteId ? { ...note, text } : note))
+      );
+    }
+
+    function handleNoteStatusChange(noteId, event) {
+      const value = event.target.value;
+      setNotes((prev) =>
+        prev.map((note) => (note.id === noteId ? { ...note, status: value } : note))
+      );
+    }
+
+    function handleRemoveNote(noteId) {
+      setNotes((prev) => prev.filter((note) => note.id !== noteId));
+    }
+
+    function buildPayload(mode) {
+      const payload = {};
+      const name = String(form.name || "").trim();
+      const description = buildDescriptionFromNotes(notes);
+      const descriptionText = getPlainTextFromHtml(description).trim();
+
+      if (name) {
+        payload.tcrm_name = name;
+      } else if (mode === "create") {
+        const companyLabel = getOptionLabel(companies, form.companyId, "Work");
+        payload.tcrm_name = `${companyLabel} task ${new Date().toLocaleDateString()}`;
+      }
+
+      if (descriptionText) {
+        payload.tcrm_description = description;
+      } else if (mode === "update") {
+        payload.tcrm_description = null;
+      }
+
+      if (form.startDate) {
+        const iso = toIso(form.startDate);
+        if (iso) {
+          payload.tcrm_startdate = iso;
+        }
+      } else if (mode === "update") {
+        payload.tcrm_startdate = null;
+      }
+
+      if (form.endDate) {
+        const iso = toIso(form.endDate);
+        if (iso) {
+          payload.tcrm_enddate = iso;
+        }
+      } else if (mode === "update") {
+        payload.tcrm_enddate = null;
+      }
+
+      if (form.eta) {
+        const iso = toIso(form.eta);
+        if (iso) {
+          payload.tcrm_eta = iso;
+        }
+      } else if (mode === "update") {
+        payload.tcrm_eta = null;
+      }
+
+      if (form.priority) {
+        payload.tcrm_priorityority = Number(form.priority);
+      }
+
+      if (form.status) {
+        payload.tcrm_status = Number(form.status);
+      }
+
+      if (form.type) {
+        payload.tcrm_type = Number(form.type);
+      }
+
+      const companyId = normalizeGuid(form.companyId);
+      const clientId = normalizeGuid(form.clientId);
+
+      if (companyId) {
+        payload[`${lookupSchema.company}@odata.bind`] =
+          "/" + entitySets.company + "(" + companyId + ")";
+      }
+
+      if (clientId) {
+        payload[`${lookupSchema.client}@odata.bind`] =
+          "/" + entitySets.client + "(" + clientId + ")";
+      }
+
+      return payload;
+    }
+
+    async function handleCreate(event) {
+      event.preventDefault();
+      setAlert(null);
+
+      if (!xrm || !xrm.WebApi) {
+        setAlert({
+          type: "error",
+          text: "Xrm context not available. Load this page inside Dynamics 365.",
+        });
+        return;
+      }
+
+      setLoading((prev) => ({ ...prev, saving: true }));
+      try {
+        const payload = buildPayload("create");
+        const result = await xrm.WebApi.createRecord("tcrm_workschedule", payload);
+        const records = await loadWorkSchedules({
+          rangeKey: dateRange,
+          customFrom,
+          customTo,
+        });
+        const createdRecord = records.find(
+          (item) =>
+            normalizeGuid(item.tcrm_workscheduleid) === normalizeGuid(result.id)
+        );
+
+        if (createdRecord) {
+          handleSelectRecord(createdRecord);
+        } else {
+          setPanelMode("empty");
+          setSelectedId("");
+          setForm({ ...DEFAULT_FORM, description: "" });
+          setNotes([]);
+        }
+
+        setAlert({ type: "success", text: "Work schedule created." });
+      } catch (error) {
+        setAlert({
+          type: "error",
+          text: `Failed to create work schedule. ${getErrorMessage(error)}`,
+        });
+      } finally {
+        setLoading((prev) => ({ ...prev, saving: false }));
+      }
+    }
+
+    async function handleUpdate(event) {
+      event.preventDefault();
+      setAlert(null);
+
+      if (!xrm || !xrm.WebApi) {
+        setAlert({
+          type: "error",
+          text: "Xrm context not available. Load this page inside Dynamics 365.",
+        });
+        return;
+      }
+
+      if (!selectedId) {
+        setAlert({ type: "error", text: "Select a work item to update." });
+        return;
+      }
+
+      setLoading((prev) => ({ ...prev, saving: true }));
+      try {
+        const payload = buildPayload("update");
+        await xrm.WebApi.updateRecord("tcrm_workschedule", selectedId, payload);
+        const records = await loadWorkSchedules({
+          rangeKey: dateRange,
+          customFrom,
+          customTo,
+        });
+        const updatedRecord = records.find(
+          (item) =>
+            normalizeGuid(item.tcrm_workscheduleid) === normalizeGuid(selectedId)
+        );
+
+        if (updatedRecord) {
+          handleSelectRecord(updatedRecord);
+        } else {
+          setSelectedId("");
+          setPanelMode("empty");
+        }
+
+        setAlert({ type: "success", text: "Work schedule updated." });
+      } catch (error) {
+        setAlert({
+          type: "error",
+          text: `Failed to update work schedule. ${getErrorMessage(error)}`,
+        });
+      } finally {
+        setLoading((prev) => ({ ...prev, saving: false }));
+      }
+    }
+
+    const formDisabled = !xrm || loading.saving;
+    const topActionDisabled = !xrm || loading.saving || loading.workSchedules;
+    const companyOptions = companies.map((company) =>
+      h("option", { key: company.id, value: company.id }, company.name)
+    );
+    const clientOptions = clients.map((client) =>
+      h("option", { key: client.id, value: client.id }, client.name)
+    );
+
+    const editorTitle =
+      panelMode === "create"
+        ? "Create Work"
+        : String(form.name || "").trim() || "Update Work";
+
+    const summaryCompany = form.companyId
+      ? getOptionLabel(companies, form.companyId, "No company")
+      : "No company";
+
+    const summaryClient = form.clientId
+      ? getOptionLabel(clients, form.clientId, "No client")
+      : "No client";
+
+    const summaryEta =
+      formatShortDate(form.eta || form.endDate || form.startDate) || "Not set";
+
+    const saveLabel = loading.saving
+      ? panelMode === "create"
+        ? "Creating..."
+        : "Saving..."
+      : panelMode === "create"
+      ? "Create Work"
+      : "Update Work";
+
+    const emptyState = h(
+      "section",
+      { className: "workspace-empty-shell" },
+      h(
+        "p",
+        { className: "workspace-empty-message" },
+        "Select a work item from the left or click the add icon to create a new item."
+      )
+    );
+
+    const editorContent =
+      panelMode === "create" || (panelMode === "edit" && selectedRecord)
+        ? h(
+            "form",
+            {
+              id: "workspace-work-form",
+              className: "editor-shell",
+              onSubmit: panelMode === "create" ? handleCreate : handleUpdate,
+            },
+            h(
+              "section",
+              { className: "editor-summary-card" },
+              h(
+                "div",
+                { className: "editor-summary-header" },
+                h(
+                  "div",
+                  null,
+                  h(
+                    "p",
+                    { className: "editor-eyebrow" },
+                    panelMode === "create" ? "New Work Item" : "Record Editor"
+                  ),
+                  h("h2", { className: "editor-title" }, editorTitle)
+                ),
+                h(
+                  "div",
+                  { className: "editor-toolbar" },
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn-secondary",
+                      onClick: handleFormReset,
+                      disabled: formDisabled,
+                    },
+                    "Reset"
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "submit",
+                      className: "btn-primary",
+                      disabled: formDisabled,
+                    },
+                    saveLabel
+                  )
+                )
+              ),
+              h(
+                "div",
+                { className: "editor-summary-grid" },
+                h(SummaryTile, { label: "Company", value: summaryCompany }),
+                h(SummaryTile, { label: "Client", value: summaryClient }),
+                h(SummaryTile, {
+                  label: "Status",
+                  value: STATUS_LABELS[form.status] || "Not set",
+                  chipClass: getWorkStatusChipClass(form.status),
+                }),
+                h(SummaryTile, {
+                  label: "Priority",
+                  value: PRIORITY_LABELS[form.priority] || "Not set",
+                  chipClass: getWorkPriorityChipClass(form.priority),
+                }),
+                h(SummaryTile, { label: "ETA", value: summaryEta }),
+              )
+            ),
+            h(
+              "section",
+              { className: "editor-form-card" },
+              h(
+                "div",
+                { className: "editor-form-grid" },
+                h(
+                  FormField,
+                  { id: "tm-work-name", label: "Work Name", full: true },
+                  h("input", {
+                    id: "tm-work-name",
+                    name: "name",
+                    type: "text",
+                    value: form.name,
+                    onChange: handleChange,
+                    disabled: formDisabled,
+                    placeholder: "Enter work name",
+                  })
+                ),
+                h(
+                  FormField,
+                  { id: "tm-work-company", label: "Company" },
+                  h(
+                    "select",
+                    {
+                      id: "tm-work-company",
+                      name: "companyId",
+                      value: form.companyId,
+                      onChange: handleChange,
+                      disabled: formDisabled || loading.companies,
+                    },
+                    h(
+                      "option",
+                      { value: "" },
+                      loading.companies ? "Loading companies..." : "No company"
+                    ),
+                    companyOptions
+                  )
+                ),
+                h(
+                  FormField,
+                  { id: "tm-work-client", label: "Client" },
+                  h(
+                    "select",
+                    {
+                      id: "tm-work-client",
+                      name: "clientId",
+                      value: form.clientId,
+                      onChange: handleChange,
+                      disabled: formDisabled || loading.clients,
+                    },
+                    h(
+                      "option",
+                      { value: "" },
+                      loading.clients ? "Loading clients..." : "No client"
+                    ),
+                    clientOptions
+                  )
+                ),
+                h(
+                  FormField,
+                  { id: "tm-work-type", label: "Type" },
+                  h(
+                    "select",
+                    {
+                      id: "tm-work-type",
+                      name: "type",
+                      value: form.type,
+                      onChange: handleChange,
+                      disabled: formDisabled,
+                    },
+                    TYPE_OPTIONS.map((option) =>
+                      h("option", { key: option.value, value: option.value }, option.label)
+                    )
+                  )
+                ),
+                h(
+                  FormField,
+                  { id: "tm-work-status", label: "Status" },
+                  h(
+                    "select",
+                    {
+                      id: "tm-work-status",
+                      name: "status",
+                      value: form.status,
+                      onChange: handleChange,
+                      disabled: formDisabled,
+                    },
+                    STATUS_OPTIONS.map((option) =>
+                      h("option", { key: option.value, value: option.value }, option.label)
+                    )
+                  )
+                ),
+                h(
+                  FormField,
+                  { id: "tm-work-priority", label: "Priority" },
+                  h(
+                    "select",
+                    {
+                      id: "tm-work-priority",
+                      name: "priority",
+                      value: form.priority,
+                      onChange: handleChange,
+                      disabled: formDisabled,
+                    },
+                    PRIORITY_OPTIONS.map((option) =>
+                      h("option", { key: option.value, value: option.value }, option.label)
+                    )
+                  )
+                ),
+                h(
+                  FormField,
+                  { id: "tm-work-start", label: "Start Date" },
+                  h("input", {
+                    id: "tm-work-start",
+                    name: "startDate",
+                    type: "datetime-local",
+                    value: form.startDate,
+                    onChange: handleChange,
+                    disabled: formDisabled,
+                  })
+                ),
+                h(
+                  FormField,
+                  { id: "tm-work-end", label: "End Date" },
+                  h("input", {
+                    id: "tm-work-end",
+                    name: "endDate",
+                    type: "datetime-local",
+                    value: form.endDate,
+                    onChange: handleChange,
+                    disabled: formDisabled,
+                  })
+                ),
+                h(
+                  FormField,
+                  { id: "tm-work-eta", label: "ETA" },
+                  h("input", {
+                    id: "tm-work-eta",
+                    name: "eta",
+                    type: "datetime-local",
+                    value: form.eta,
+                    onChange: handleChange,
+                    disabled: formDisabled,
+                  })
+                )
+              ),
+              h(
+                "section",
+                { className: "editor-section" },
+                h(
+                  "div",
+                  { className: "editor-notes-header" },
+                  h("h3", { className: "editor-section-title" }, "Inline Notes"),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn-secondary compact",
+                      onClick: handleAddNote,
+                      disabled: formDisabled,
+                    },
+                    "+ Note"
+                  )
+                ),
+                notes.length
+                  ? h(
+                      "div",
+                      { className: "editor-notes-list" },
+                      notes.map((note) =>
+                        h(
+                          "div",
+                          {
+                            key: note.id,
+                            className: `editor-note-row ${getInlineNoteToneClass(
+                              note.status
+                            )}`,
+                          },
+                          h("textarea", {
+                            value: note.text,
+                            rows: 3,
+                            placeholder: "Write a note",
+                            disabled: formDisabled,
+                            onChange: (event) => handleNoteInput(note.id, event),
+                            ref: (node) => setNoteRef(note.id, node),
+                          }),
+                          h(
+                            "select",
+                            {
+                              value: note.status,
+                              disabled: formDisabled,
+                              onChange: (event) =>
+                                handleNoteStatusChange(note.id, event),
+                            },
+                            NOTE_STATUS_OPTIONS.map((option) =>
+                              h(
+                                "option",
+                                { key: option.value, value: option.value },
+                                option.label
+                              )
+                            )
+                          ),
+                          h(
+                            "button",
+                            {
+                              type: "button",
+                              className: "note-delete",
+                              onClick: () => handleRemoveNote(note.id),
+                              disabled: formDisabled,
+                              "aria-label": "Delete note",
+                              title: "Delete note",
+                            },
+                            h(IconGlyph, { name: "trash" })
+                          )
+                        )
+                      )
+                    )
+                  : h("div", { className: "editor-note-empty" }, "No notes yet.")
+              )
+            )
+          )
+        : emptyState;
+
+    return h(
+      "div",
+      { className: "workspace-app" },
+      h(
+        "header",
+        { className: "workspace-app-header" },
+        h("h1", { className: "workspace-title" }, "Time Management"),
+        h(
+          "div",
+          { className: "workspace-header-actions" },
+          h(TopIconButton, {
+            icon: "refresh",
+            label: "Refresh work items",
+            onClick: handleRefresh,
+            disabled: topActionDisabled,
+          }),
+          h(TopIconButton, {
+            icon: "plus",
+            label: "Create work item",
+            onClick: handleNewWork,
+            disabled: !xrm || loading.saving,
+            primary: true,
+          })
+        )
+      ),
+      h(
+        "div",
+        { className: "workspace-shell" },
+        h(
+          "aside",
+          { className: "workspace-left-pane" },
+          h(
+            "div",
+            { className: "workspace-filters" },
+            h(
+              "div",
+              { className: "workspace-filter-grid" },
+              h(
+                FormField,
+                { id: "tm-date-filter", label: "Date" },
+                h(
+                  "select",
+                  {
+                    id: "tm-date-filter",
+                    value: dateRange,
+                    onChange: (event) => setDateRange(event.target.value),
+                    disabled: !xrm || loading.workSchedules,
+                  },
+                  DATE_RANGE_OPTIONS.map((option) =>
+                    h("option", { key: option.value, value: option.value }, option.label)
+                  )
+                )
+              ),
+              h(
+                FormField,
+                { id: "tm-status-filter", label: "Status" },
+                h(
+                  "select",
+                  {
+                    id: "tm-status-filter",
+                    value: statusFilter,
+                    onChange: (event) => setStatusFilter(event.target.value),
+                    disabled: !xrm || loading.workSchedules,
+                  },
+                  STATUS_FILTER_OPTIONS.map((option) =>
+                    h("option", { key: option.value, value: option.value }, option.label)
+                  )
+                )
+              )
+            ),
+            dateRange === "custom"
+              ? h(
+                  "div",
+                  { className: "workspace-date-grid" },
+                  h(
+                    FormField,
+                    { id: "tm-date-from", label: "From" },
+                    h("input", {
+                      id: "tm-date-from",
+                      type: "date",
+                      value: customFrom,
+                      onChange: (event) => setCustomFrom(event.target.value),
+                      disabled: !xrm || loading.workSchedules,
+                      max: customTo || undefined,
+                    })
+                  ),
+                  h(
+                    FormField,
+                    { id: "tm-date-to", label: "To" },
+                    h("input", {
+                      id: "tm-date-to",
+                      type: "date",
+                      value: customTo,
+                      onChange: (event) => setCustomTo(event.target.value),
+                      disabled: !xrm || loading.workSchedules,
+                      min: customFrom || undefined,
+                    })
+                  )
+                )
+              : null
+          ),
+          h(
+            "div",
+            { className: "workspace-record-list" },
+            !xrm
+              ? h(
+                  "div",
+                  { className: "workspace-list-state" },
+                  "CRM connection unavailable."
+                )
+              : loading.workSchedules && !filteredRecords.length
+              ? h(
+                  "div",
+                  { className: "workspace-list-state" },
+                  "Loading work items..."
+                )
+              : !filteredRecords.length
+              ? h(
+                  "div",
+                  { className: "workspace-list-state" },
+                  "No work items match the current filters."
+                )
+              : filteredRecords.map((item) =>
+                  h(RecordListCard, {
+                    key: item.tcrm_workscheduleid,
+                    item,
+                    selected:
+                      panelMode === "edit" &&
+                      normalizeGuid(item.tcrm_workscheduleid) === normalizeGuid(selectedId),
+                    disabled: !xrm || loading.saving,
+                    onSelect: () => handleSelectRecord(item),
+                  })
+                )
+          )
+        ),
+        h(
+          "main",
+          { className: "workspace-right-pane" },
+          alert
+            ? h(
+                "div",
+                { className: `workspace-alert ${alert.type}` },
+                alert.text
+              )
+            : null,
+          editorContent
+        )
+      )
+    );
+  }
+
   const rootElement = document.getElementById("root");
   if (ReactDOM.createRoot) {
-    ReactDOM.createRoot(rootElement).render(h(App));
+    ReactDOM.createRoot(rootElement).render(h(TimeManagementApp));
   } else {
-    ReactDOM.render(h(App), rootElement);
+    ReactDOM.render(h(TimeManagementApp), rootElement);
   }
 })();
