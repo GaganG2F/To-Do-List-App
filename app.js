@@ -40,15 +40,11 @@
     { value: "not-required", label: "Not required" },
   ];
 
-  const NOTE_COLOR_OPTIONS = [
-    { value: "#3a7b81", label: "Teal" },
-    { value: "#e2231a", label: "Red" },
-    { value: "#2563eb", label: "Blue" },
-    { value: "#16a34a", label: "Green" },
-    { value: "#f97316", label: "Orange" },
-    { value: "#7c3aed", label: "Purple" },
-    { value: "#111827", label: "Dark" },
+  const NOTE_EDITOR_COLORS = [
+    { value: "#e1251b", label: "Red" },
+    { value: "#15803d", label: "Green" },
   ];
+  const NOTE_COLOR_OPTIONS = NOTE_EDITOR_COLORS;
 
   const STATUS_FILTER_OPTIONS = [
     { value: "active", label: "Active" },
@@ -96,6 +92,22 @@
   }, {});
 
   const DEFAULT_NOTE_STATUS = NOTE_STATUS_OPTIONS[0].value;
+  const NOTE_TIMESTAMP_PATTERN =
+    /^\d{1,2}\/\d{1,2}\/\d{4},?\s+\d{1,2}:\d{2}:\d{2}\s*(am|pm)$/i;
+  const NOTE_ALLOWED_COLOR_VALUES = {
+    "#e1251b": "#e1251b",
+    "#e2231a": "#e1251b",
+    "#c81f17": "#e1251b",
+    "rgb(225,37,27)": "#e1251b",
+    "rgb(226,35,26)": "#e1251b",
+    "rgb(200,31,23)": "#e1251b",
+    red: "#e1251b",
+    "#15803d": "#15803d",
+    "#16a34a": "#15803d",
+    "rgb(21,128,61)": "#15803d",
+    "rgb(22,163,74)": "#15803d",
+    green: "#15803d",
+  };
 
   const PRIORITY_LABELS = {
     594500000: "Low",
@@ -315,13 +327,35 @@
     return escapeHtml(text).replace(/\r?\n/g, "<br>");
   }
 
+  function stripZeroWidthCharacters(value) {
+    return String(value || "").replace(/\u200B/g, "");
+  }
+
   function getNotePlainText(html) {
     if (!html) {
       return "";
     }
     const container = document.createElement("div");
     container.innerHTML = html.replace(/<br\s*\/?>/gi, "\n");
-    return (container.textContent || "").replace(/\u00a0/g, " ").trim();
+    return stripZeroWidthCharacters(container.textContent || "")
+      .replace(/\u00a0/g, " ")
+      .trim();
+  }
+
+  function normalizeAllowedNoteColor(value) {
+    if (!value) {
+      return "";
+    }
+    const key = String(value).trim().toLowerCase().replace(/\s+/g, "");
+    return NOTE_ALLOWED_COLOR_VALUES[key] || "";
+  }
+
+  function formatNoteTimestamp(value = new Date()) {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    return date.toLocaleString("en-IN");
   }
 
   function sanitizeNoteHtml(html) {
@@ -335,7 +369,9 @@
     const appendChildren = (source, target) => {
       Array.from(source.childNodes).forEach((child) => {
         if (child.nodeType === Node.TEXT_NODE) {
-          target.appendChild(document.createTextNode(child.nodeValue));
+          target.appendChild(
+            document.createTextNode(stripZeroWidthCharacters(child.nodeValue))
+          );
           return;
         }
         if (child.nodeType !== Node.ELEMENT_NODE) {
@@ -348,12 +384,23 @@
         }
         if (tag === "span" || tag === "font") {
           const span = document.createElement("span");
-          const color = child.getAttribute("color") || child.style.color;
+          const color = normalizeAllowedNoteColor(
+            child.getAttribute("color") || child.style.color
+          );
           if (color) {
             span.style.color = color;
           }
-          if (child.classList && child.classList.contains("timestamp-line")) {
+          if (
+            child.classList &&
+            child.classList.contains("timestamp-line")
+          ) {
             span.classList.add("timestamp-line");
+          }
+          if (
+            child.classList &&
+            child.classList.contains("timestamp-inline")
+          ) {
+            span.classList.add("timestamp-inline");
           }
           appendChildren(child, span);
           target.appendChild(span);
@@ -372,6 +419,8 @@
 
     appendChildren(container, output);
     let cleaned = output.innerHTML;
+    cleaned = cleaned.replace(/\u200B/g, "");
+    cleaned = cleaned.replace(/(<br\s*\/?>\s*){3,}/gi, "<br><br>");
     cleaned = cleaned.replace(/^(<br\s*\/?>\s*)+|(<br\s*\/?>\s*)+$/g, "");
     return cleaned;
   }
@@ -428,14 +477,14 @@
     }
     let index = 0;
     const lines = notes.reduce((acc, note) => {
-      const plainText = String(note.text || "").trim();
+      const safeHtml = sanitizeNoteHtml(note.text || "");
+      const plainText = getPlainTextFromHtml(safeHtml).trim();
       if (!plainText) {
         return acc;
       }
       index += 1;
       const status = normalizeNoteStatus(note.status);
       const label = NOTE_STATUS_LABELS[status] || "";
-      const safeHtml = noteHtmlFromPlainText(plainText);
       acc.push(
         `<div class="note-line" data-status="${status}">` +
           `<span class="note-index">${index}.</span>` +
@@ -460,7 +509,7 @@
         const textNode = node.querySelector(".note-text");
         const html = textNode ? textNode.innerHTML : "";
         const status = normalizeNoteStatus(node.dataset.status);
-        return { id: createNoteId(), text: getNotePlainText(html), status };
+        return { id: createNoteId(), text: sanitizeNoteHtml(html), status };
       });
     }
     const plainText = getPlainTextFromHtml(description).trim();
@@ -476,13 +525,63 @@
     }
     return lines.map((line) => ({
       id: createNoteId(),
-      text: line,
+      text: noteHtmlFromPlainText(line),
       status: DEFAULT_NOTE_STATUS,
     }));
   }
 
   function splitNoteTimestamp(text) {
-    const normalized = String(text || "").replace(/\r/g, "").trim();
+    const safeHtml = sanitizeNoteHtml(text || "");
+    if (!safeHtml) {
+      return { timestamp: "", body: "" };
+    }
+
+    const container = document.createElement("div");
+    container.innerHTML = safeHtml;
+    const firstMeaningfulNode = Array.from(container.childNodes).find((child) => {
+      if (child.nodeType === Node.TEXT_NODE) {
+        return Boolean(stripZeroWidthCharacters(child.nodeValue).trim());
+      }
+      return true;
+    });
+
+    if (
+      firstMeaningfulNode &&
+      firstMeaningfulNode.nodeType === Node.ELEMENT_NODE &&
+      firstMeaningfulNode.tagName.toLowerCase() === "span" &&
+      firstMeaningfulNode.classList.contains("timestamp-line")
+    ) {
+      const timestamp = stripZeroWidthCharacters(
+        firstMeaningfulNode.textContent || ""
+      ).trim();
+      firstMeaningfulNode.remove();
+
+      while (container.firstChild) {
+        const firstChild = container.firstChild;
+        if (
+          firstChild.nodeType === Node.TEXT_NODE &&
+          !stripZeroWidthCharacters(firstChild.nodeValue).trim()
+        ) {
+          container.removeChild(firstChild);
+          continue;
+        }
+        if (
+          firstChild.nodeType === Node.ELEMENT_NODE &&
+          firstChild.tagName.toLowerCase() === "br"
+        ) {
+          container.removeChild(firstChild);
+          continue;
+        }
+        break;
+      }
+
+      return {
+        timestamp,
+        body: sanitizeNoteHtml(container.innerHTML),
+      };
+    }
+
+    const normalized = getNotePlainText(safeHtml).replace(/\r/g, "").trim();
     if (!normalized) {
       return { timestamp: "", body: "" };
     }
@@ -490,19 +589,17 @@
     const lines = normalized.split("\n");
     const firstLine = (lines[0] || "").trim();
     const remaining = lines.slice(1).join("\n").trim();
-    const timestampPattern =
-      /^\d{1,2}\/\d{1,2}\/\d{4},?\s+\d{1,2}:\d{2}:\d{2}\s*(am|pm)$/i;
 
-    if (timestampPattern.test(firstLine)) {
+    if (NOTE_TIMESTAMP_PATTERN.test(firstLine)) {
       return {
         timestamp: firstLine,
-        body: remaining,
+        body: noteHtmlFromPlainText(remaining),
       };
     }
 
     return {
       timestamp: "",
-      body: normalized,
+      body: safeHtml,
     };
   }
 
@@ -519,23 +616,28 @@
   function createNewEditorNote() {
     return {
       id: createNoteId(),
-      timestamp: new Date().toLocaleString(),
+      timestamp: formatNoteTimestamp(new Date()),
       text: "",
       status: DEFAULT_NOTE_STATUS,
     };
   }
 
   function serializeEditorNote(note) {
-    const body = String(note && note.text ? note.text : "").trim();
-    if (!body) {
+    const bodyHtml = sanitizeNoteHtml(note && note.text ? note.text : "");
+    const bodyPlainText = getPlainTextFromHtml(bodyHtml).trim();
+    if (!bodyPlainText) {
       return null;
     }
 
     const timestamp = String(note && note.timestamp ? note.timestamp : "").trim();
+    const timestampHtml = timestamp
+      ? `<span class="timestamp-line">${escapeHtml(timestamp)}</span><br><br>`
+      : "";
+
     return {
       id: note.id,
       status: normalizeNoteStatus(note.status),
-      text: timestamp ? `${timestamp}\n\n${body}` : body,
+      text: `${timestampHtml}${bodyHtml}`,
     };
   }
 
@@ -4741,6 +4843,7 @@
 
     const xrm = xrmRef.current;
     const noteRefs = useRef({});
+    const noteSelectionRef = useRef({ noteId: "", range: null });
     const workScheduleSelect =
       "tcrm_workscheduleid,tcrm_name,tcrm_status,tcrm_priorityority," +
       "tcrm_startdate,tcrm_enddate,tcrm_eta,tcrm_description,tcrm_type," +
@@ -4761,6 +4864,8 @@
     const [selectedId, setSelectedId] = useState("");
     const [panelMode, setPanelMode] = useState("empty");
     const [detailsExpanded, setDetailsExpanded] = useState(false);
+    const [activeNoteId, setActiveNoteId] = useState("");
+    const [activeNoteColor, setActiveNoteColor] = useState("");
     const [loading, setLoading] = useState({
       companies: false,
       clients: false,
@@ -4795,13 +4900,19 @@
     }
 
     function resetNotesFromDescription(description) {
+      noteSelectionRef.current = { noteId: "", range: null };
+      setActiveNoteId("");
+      setActiveNoteColor("");
       setNotes(parseNotesFromDescription(description || "").map(createEditorNote));
     }
 
-    function setNoteRef(noteId, node) {
+    function setNoteRef(noteId, node, html) {
       if (node) {
         noteRefs.current[noteId] = node;
-        autoResizeTextarea(node);
+        const safeHtml = sanitizeNoteHtml(html || "");
+        if (sanitizeNoteHtml(node.innerHTML || "") !== safeHtml) {
+          node.innerHTML = safeHtml;
+        }
         return;
       }
       delete noteRefs.current[noteId];
@@ -5008,13 +5119,16 @@
     }, [xrm, form.companyId]);
 
     useEffect(() => {
-      notes.forEach((note) => {
-        const node = noteRefs.current[note.id];
-        if (node) {
-          autoResizeTextarea(node);
-        }
-      });
-    }, [notes]);
+      if (!alert || alert.type !== "success") {
+        return undefined;
+      }
+
+      const timeoutId = window.setTimeout(() => {
+        setAlert(null);
+      }, 2600);
+
+      return () => window.clearTimeout(timeoutId);
+    }, [alert]);
 
     const filteredRecords = sortWorkRecords(
       workSchedules.filter((item) => matchesStatusFilter(item, statusFilter))
@@ -5067,6 +5181,9 @@
       setSelectedId("");
       setForm({ ...DEFAULT_FORM, description: "" });
       setNotes([]);
+      setActiveNoteId("");
+      setActiveNoteColor("");
+      noteSelectionRef.current = { noteId: "", range: null };
       setAlert(null);
     }
 
@@ -5101,6 +5218,9 @@
       if (panelMode === "create") {
         setForm({ ...DEFAULT_FORM, description: "" });
         setNotes([]);
+        setActiveNoteId("");
+        setActiveNoteColor("");
+        noteSelectionRef.current = { noteId: "", range: null };
         return;
       }
       if (selectedRecord) {
@@ -5109,24 +5229,147 @@
       }
     }
 
+    function placeCaretAtEnd(noteId) {
+      const editor = noteRefs.current[noteId];
+      if (!editor) {
+        return;
+      }
+
+      const selection = window.getSelection();
+      if (!selection) {
+        return;
+      }
+
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      noteSelectionRef.current = { noteId, range: range.cloneRange() };
+    }
+
+    function syncNoteSelection(noteId) {
+      const editor = noteRefs.current[noteId];
+      const selection = window.getSelection();
+      if (!editor || !selection || selection.rangeCount === 0) {
+        return false;
+      }
+
+      const range = selection.getRangeAt(0);
+      if (!editor.contains(range.commonAncestorContainer)) {
+        return false;
+      }
+
+      noteSelectionRef.current = { noteId, range: range.cloneRange() };
+      setActiveNoteId(noteId);
+      return true;
+    }
+
+    function restoreNoteSelection(noteId) {
+      const editor = noteRefs.current[noteId];
+      if (!editor) {
+        return false;
+      }
+
+      editor.focus();
+
+      const selection = window.getSelection();
+      if (!selection) {
+        return false;
+      }
+
+      selection.removeAllRanges();
+      const savedSelection = noteSelectionRef.current;
+
+      if (savedSelection.noteId === noteId && savedSelection.range) {
+        try {
+          selection.addRange(savedSelection.range);
+          return true;
+        } catch (error) {
+          console.warn("Failed to restore note selection.", error);
+        }
+      }
+
+      placeCaretAtEnd(noteId);
+      return true;
+    }
+
+    function syncNoteHtmlState(
+      noteId,
+      node = noteRefs.current[noteId],
+      normalizeDom = false
+    ) {
+      if (!node) {
+        return "";
+      }
+
+      const safeHtml = sanitizeNoteHtml(node.innerHTML || "");
+      if (normalizeDom && node.innerHTML !== safeHtml) {
+        node.innerHTML = safeHtml;
+      }
+
+      setNotes((prev) =>
+        prev.map((note) => (note.id === noteId ? { ...note, text: safeHtml } : note))
+      );
+
+      return safeHtml;
+    }
+
     function handleAddNote() {
       const newNote = createNewEditorNote();
       setNotes((prev) => [newNote].concat(prev));
+      setActiveNoteId(newNote.id);
+      setActiveNoteColor("");
       window.setTimeout(() => {
-        const node = noteRefs.current[newNote.id];
-        if (node) {
-          node.focus();
-          autoResizeTextarea(node);
+        if (restoreNoteSelection(newNote.id)) {
+          placeCaretAtEnd(newNote.id);
         }
       }, 0);
     }
 
     function handleNoteInput(noteId, event) {
-      autoResizeTextarea(event.target);
-      const text = event.target.value;
-      setNotes((prev) =>
-        prev.map((note) => (note.id === noteId ? { ...note, text } : note))
-      );
+      syncNoteHtmlState(noteId, event.currentTarget);
+      syncNoteSelection(noteId);
+    }
+
+    function handleNoteFocus(noteId) {
+      setActiveNoteId(noteId);
+      setActiveNoteColor("");
+      window.setTimeout(() => {
+        syncNoteSelection(noteId);
+      }, 0);
+    }
+
+    function handleNoteBlur(noteId, event) {
+      syncNoteHtmlState(noteId, event.currentTarget, true);
+      window.setTimeout(() => {
+        const activeElement = document.activeElement;
+        const focusedEditor = Object.values(noteRefs.current).find(
+          (node) => node === activeElement
+        );
+
+        if (!focusedEditor) {
+          setActiveNoteId("");
+          setActiveNoteColor("");
+          noteSelectionRef.current = { noteId: "", range: null };
+        }
+      }, 0);
+    }
+
+    function handleNotePaste(noteId, event) {
+      const text = event.clipboardData
+        ? event.clipboardData.getData("text/plain")
+        : "";
+
+      if (!text) {
+        return;
+      }
+
+      event.preventDefault();
+      restoreNoteSelection(noteId);
+      insertHtmlAtCursor(noteHtmlFromPlainText(text));
+      syncNoteHtmlState(noteId, noteRefs.current[noteId], true);
+      syncNoteSelection(noteId);
     }
 
     function handleNoteStatusChange(noteId, event) {
@@ -5136,7 +5379,121 @@
       );
     }
 
+    function applyColorFallback(noteId, color) {
+      const editor = noteRefs.current[noteId];
+      const selection = window.getSelection();
+      if (!editor || !selection || selection.rangeCount === 0) {
+        return false;
+      }
+
+      const range = selection.getRangeAt(0);
+      if (!editor.contains(range.commonAncestorContainer)) {
+        return false;
+      }
+
+      if (range.collapsed) {
+        const markerId = `note-marker-${Date.now()}-${Math.random()
+          .toString(16)
+          .slice(2)}`;
+        const inserted = insertHtmlAtCursor(
+          `<span data-note-marker="${markerId}" style="color:${color};">&#8203;</span>`
+        );
+
+        if (!inserted) {
+          return false;
+        }
+
+        const marker = editor.querySelector(`[data-note-marker="${markerId}"]`);
+        if (marker && marker.firstChild) {
+          marker.removeAttribute("data-note-marker");
+          const nextRange = document.createRange();
+          nextRange.setStart(marker.firstChild, marker.firstChild.nodeValue.length);
+          nextRange.collapse(true);
+          selection.removeAllRanges();
+          selection.addRange(nextRange);
+          noteSelectionRef.current = { noteId, range: nextRange.cloneRange() };
+        }
+
+        return true;
+      }
+
+      const fragment = range.extractContents();
+      const span = document.createElement("span");
+      span.style.color = color;
+      span.appendChild(fragment);
+      range.insertNode(span);
+
+      const nextRange = document.createRange();
+      nextRange.selectNodeContents(span);
+      nextRange.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(nextRange);
+      noteSelectionRef.current = { noteId, range: nextRange.cloneRange() };
+      return true;
+    }
+
+    function handleApplyColor(color) {
+      if (!activeNoteId || formDisabled) {
+        return;
+      }
+
+      const editor = noteRefs.current[activeNoteId];
+      if (!editor || !restoreNoteSelection(activeNoteId)) {
+        return;
+      }
+
+      let applied = false;
+      if (typeof document.execCommand === "function") {
+        try {
+          document.execCommand("styleWithCSS", false, true);
+          applied = document.execCommand("foreColor", false, color);
+        } catch (error) {
+          applied = false;
+        }
+      }
+
+      if (!applied) {
+        applied = applyColorFallback(activeNoteId, color);
+      }
+
+      if (!applied) {
+        return;
+      }
+
+      setActiveNoteColor(color);
+      syncNoteHtmlState(activeNoteId, editor, true);
+      syncNoteSelection(activeNoteId);
+    }
+
+    function handleInsertTimestamp() {
+      if (!activeNoteId || formDisabled) {
+        return;
+      }
+
+      const editor = noteRefs.current[activeNoteId];
+      if (!editor || !restoreNoteSelection(activeNoteId)) {
+        return;
+      }
+
+      const timestamp = formatNoteTimestamp(new Date());
+      const inserted = insertHtmlAtCursor(
+        `<span class="timestamp-inline">${escapeHtml(timestamp)}</span>&nbsp;`
+      );
+
+      if (!inserted) {
+        return;
+      }
+
+      syncNoteHtmlState(activeNoteId, editor, true);
+      syncNoteSelection(activeNoteId);
+    }
+
     function handleRemoveNote(noteId) {
+      if (activeNoteId === noteId) {
+        setActiveNoteId("");
+        setActiveNoteColor("");
+        noteSelectionRef.current = { noteId: "", range: null };
+      }
       setNotes((prev) => prev.filter((note) => note.id !== noteId));
     }
 
@@ -5250,6 +5607,9 @@
           setSelectedId("");
           setForm({ ...DEFAULT_FORM, description: "" });
           setNotes([]);
+          setActiveNoteId("");
+          setActiveNoteColor("");
+          noteSelectionRef.current = { noteId: "", range: null };
         }
 
         setAlert({ type: "success", text: "Work schedule created." });
@@ -5346,6 +5706,10 @@
       : "Update Work";
 
     const detailsToggleLabel = detailsExpanded ? "Hide Details" : "Edit Details";
+    const noteToolbarDisabled = formDisabled || !activeNoteId;
+    const noteToolbarHint = noteToolbarDisabled
+      ? "Focus a note to use formatting."
+      : "Formatting applies to the active note.";
 
     const emptyState = h(
       "section",
@@ -5594,17 +5958,63 @@
               { className: "editor-form-card editor-notes-card" },
               h(
                 "div",
-                { className: "editor-notes-header" },
-                h("h3", { className: "editor-section-title" }, "Notes"),
+                { className: "editor-notes-topbar" },
                 h(
-                  "button",
-                  {
-                    type: "button",
-                    className: "btn-secondary compact",
-                    onClick: handleAddNote,
-                    disabled: formDisabled,
-                  },
-                  "+ Note"
+                  "div",
+                  { className: "editor-notes-header" },
+                  h("h3", { className: "editor-section-title" }, "Notes"),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn-secondary compact",
+                      onClick: handleAddNote,
+                      disabled: formDisabled,
+                    },
+                    "+ Note"
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "editor-notes-toolbar" },
+                  h("span", { className: "editor-notes-toolbar-hint" }, noteToolbarHint),
+                  h(
+                    "div",
+                    { className: "editor-notes-toolbar-actions" },
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "note-tool-button",
+                        onMouseDown: (event) => event.preventDefault(),
+                        onClick: handleInsertTimestamp,
+                        disabled: noteToolbarDisabled,
+                      },
+                      "Timestamp"
+                    ),
+                    NOTE_EDITOR_COLORS.map((option) =>
+                      h(
+                        "button",
+                        {
+                          key: option.value,
+                          type: "button",
+                          className:
+                            `note-tool-button note-tool-button-color` +
+                            (activeNoteColor === option.value ? " active" : ""),
+                          onMouseDown: (event) => event.preventDefault(),
+                          onClick: () => handleApplyColor(option.value),
+                          disabled: noteToolbarDisabled,
+                          title: `${option.label} text`,
+                          "aria-label": `${option.label} text`,
+                        },
+                        h("span", {
+                          className: "note-tool-swatch",
+                          style: { backgroundColor: option.value },
+                        }),
+                        option.label
+                      )
+                    )
+                  )
                 )
               ),
               notes.length
@@ -5662,14 +6072,22 @@
                             )
                           )
                         ),
-                        h("textarea", {
+                        h("div", {
                           className: "editor-note-text",
-                          value: note.text,
-                          rows: 4,
-                          placeholder: "Write a note",
-                          disabled: formDisabled,
-                          onChange: (event) => handleNoteInput(note.id, event),
-                          ref: (node) => setNoteRef(note.id, node),
+                          contentEditable: !formDisabled,
+                          suppressContentEditableWarning: true,
+                          "data-placeholder": "Write a note",
+                          role: "textbox",
+                          tabIndex: formDisabled ? -1 : 0,
+                          "aria-label": "Note content",
+                          "aria-disabled": formDisabled ? "true" : undefined,
+                          onInput: (event) => handleNoteInput(note.id, event),
+                          onFocus: () => handleNoteFocus(note.id),
+                          onBlur: (event) => handleNoteBlur(note.id, event),
+                          onMouseUp: () => syncNoteSelection(note.id),
+                          onKeyUp: () => syncNoteSelection(note.id),
+                          onPaste: (event) => handleNotePaste(note.id, event),
+                          ref: (node) => setNoteRef(note.id, node, note.text),
                         })
                       )
                     )
@@ -5682,6 +6100,17 @@
     return h(
       "div",
       { className: "workspace-app" },
+      alert
+        ? h(
+            "div",
+            {
+              className: `workspace-toast ${alert.type}`,
+              role: "status",
+              "aria-live": alert.type === "error" ? "assertive" : "polite",
+            },
+            alert.text
+          )
+        : null,
       h(
         "header",
         { className: "workspace-app-header" },
@@ -5817,13 +6246,6 @@
         h(
           "main",
           { className: "workspace-right-pane" },
-          alert
-            ? h(
-                "div",
-                { className: `workspace-alert ${alert.type}` },
-                alert.text
-              )
-            : null,
           editorContent
         )
       )
