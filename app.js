@@ -477,8 +477,12 @@
     }
     let index = 0;
     const lines = notes.reduce((acc, note) => {
-      const safeHtml = sanitizeNoteHtml(note.text || "");
-      const plainText = getPlainTextFromHtml(safeHtml).trim();
+      const resolved = resolveNoteTitleAndBody(note.title, note.text || "");
+      const safeHtml = sanitizeNoteHtml(resolved.body || "");
+      const title = String(resolved.title || "").trim();
+      const plainText = [title, getPlainTextFromHtml(safeHtml).trim()]
+        .join(" ")
+        .trim();
       if (!plainText) {
         return acc;
       }
@@ -486,7 +490,9 @@
       const status = normalizeNoteStatus(note.status);
       const label = NOTE_STATUS_LABELS[status] || "";
       acc.push(
-        `<div class="note-line" data-status="${status}">` +
+        `<div class="note-line" data-status="${status}" data-title="${escapeHtml(
+          title
+        )}">` +
           `<span class="note-index">${index}.</span>` +
           `<span class="note-text">${safeHtml}</span>` +
           ` <span class="note-status">[${escapeHtml(label)}]</span>` +
@@ -509,7 +515,13 @@
         const textNode = node.querySelector(".note-text");
         const html = textNode ? textNode.innerHTML : "";
         const status = normalizeNoteStatus(node.dataset.status);
-        return { id: createNoteId(), text: sanitizeNoteHtml(html), status };
+        const resolved = resolveNoteTitleAndBody(node.dataset.title, html);
+        return {
+          id: createNoteId(),
+          title: resolved.title,
+          text: resolved.body,
+          status,
+        };
       });
     }
     const plainText = getPlainTextFromHtml(description).trim();
@@ -525,7 +537,8 @@
     }
     return lines.map((line) => ({
       id: createNoteId(),
-      text: noteHtmlFromPlainText(line),
+      title: line,
+      text: "",
       status: DEFAULT_NOTE_STATUS,
     }));
   }
@@ -605,10 +618,12 @@
 
   function createEditorNote(note) {
     const parsed = splitNoteTimestamp(note ? note.text : "");
+    const resolved = resolveNoteTitleAndBody(note && note.title, parsed.body);
     return {
       id: note && note.id ? note.id : createNoteId(),
+      title: resolved.title,
       timestamp: note && note.timestamp ? String(note.timestamp) : parsed.timestamp,
-      text: parsed.body,
+      text: resolved.body,
       status: normalizeNoteStatus(note && note.status),
     };
   }
@@ -616,6 +631,7 @@
   function createNewEditorNote() {
     return {
       id: createNoteId(),
+      title: "",
       timestamp: formatNoteTimestamp(new Date()),
       text: "",
       status: DEFAULT_NOTE_STATUS,
@@ -623,9 +639,14 @@
   }
 
   function serializeEditorNote(note) {
-    const bodyHtml = sanitizeNoteHtml(note && note.text ? note.text : "");
+    const resolved = resolveNoteTitleAndBody(
+      note && note.title,
+      note && note.text ? note.text : ""
+    );
+    const title = String(resolved.title || "").trim();
+    const bodyHtml = sanitizeNoteHtml(resolved.body || "");
     const bodyPlainText = getPlainTextFromHtml(bodyHtml).trim();
-    if (!bodyPlainText) {
+    if (!title && !bodyPlainText) {
       return null;
     }
 
@@ -636,9 +657,45 @@
 
     return {
       id: note.id,
+      title,
       status: normalizeNoteStatus(note.status),
       text: `${timestampHtml}${bodyHtml}`,
     };
+  }
+
+  function getNotePlainTextLines(html) {
+    return getNotePlainText(html)
+      .replace(/\r/g, "")
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
+  function resolveNoteTitleAndBody(title, html) {
+    const safeHtml = sanitizeNoteHtml(html || "");
+    const explicitTitle = String(title || "").trim();
+
+    if (explicitTitle) {
+      return { title: explicitTitle, body: safeHtml };
+    }
+
+    const lines = getNotePlainTextLines(safeHtml);
+    if (!lines.length) {
+      return { title: "", body: "" };
+    }
+
+    return {
+      title: lines[0],
+      body: noteHtmlFromPlainText(lines.slice(1).join("\n")),
+    };
+  }
+
+  function getNoteDisplayTitle(note) {
+    const resolved = resolveNoteTitleAndBody(
+      note && note.title,
+      note && note.text ? note.text : ""
+    );
+    return resolved.title || "Untitled note";
   }
 
   function startOfDay(value) {
@@ -4864,6 +4921,7 @@
     const [selectedId, setSelectedId] = useState("");
     const [panelMode, setPanelMode] = useState("empty");
     const [detailsExpanded, setDetailsExpanded] = useState(false);
+    const [noteDialog, setNoteDialog] = useState(null);
     const [activeNoteId, setActiveNoteId] = useState("");
     const [activeNoteColor, setActiveNoteColor] = useState("");
     const [loading, setLoading] = useState({
@@ -4901,6 +4959,7 @@
 
     function resetNotesFromDescription(description) {
       noteSelectionRef.current = { noteId: "", range: null };
+      setNoteDialog(null);
       setActiveNoteId("");
       setActiveNoteColor("");
       setNotes(parseNotesFromDescription(description || "").map(createEditorNote));
@@ -5130,6 +5189,21 @@
       return () => window.clearTimeout(timeoutId);
     }, [alert]);
 
+    useEffect(() => {
+      if (!noteDialog) {
+        return undefined;
+      }
+
+      function handleWindowKeyDown(event) {
+        if (event.key === "Escape" && !loading.saving) {
+          closeNoteDialog(true);
+        }
+      }
+
+      window.addEventListener("keydown", handleWindowKeyDown);
+      return () => window.removeEventListener("keydown", handleWindowKeyDown);
+    }, [noteDialog, loading.saving]);
+
     const filteredRecords = sortWorkRecords(
       workSchedules.filter((item) => matchesStatusFilter(item, statusFilter))
     );
@@ -5218,6 +5292,7 @@
       if (panelMode === "create") {
         setForm({ ...DEFAULT_FORM, description: "" });
         setNotes([]);
+        setNoteDialog(null);
         setActiveNoteId("");
         setActiveNoteColor("");
         noteSelectionRef.current = { noteId: "", range: null };
@@ -5227,6 +5302,112 @@
         setForm(buildFormFromRecord(selectedRecord));
         resetNotesFromDescription(selectedRecord.tcrm_description || "");
       }
+    }
+
+    function getNoteById(noteId) {
+      return notes.find((note) => note.id === noteId) || null;
+    }
+
+    function openNoteDialog(noteId, isNew = false) {
+      const note = getNoteById(noteId);
+      if (!note) {
+        return;
+      }
+
+      noteSelectionRef.current = { noteId, range: null };
+      setActiveNoteId(noteId);
+      setActiveNoteColor("");
+      setNoteDialog({
+        noteId,
+        isNew,
+        snapshot: {
+          title: note.title || "",
+          text: note.text || "",
+          status: note.status,
+          timestamp: note.timestamp || "",
+        },
+      });
+
+      window.setTimeout(() => {
+        const editor = noteRefs.current[noteId];
+        if (!editor) {
+          return;
+        }
+        editor.focus();
+        placeCaretAtEnd(noteId);
+      }, 0);
+    }
+
+    function closeNoteDialog(discardChanges = false) {
+      if (noteDialog && discardChanges) {
+        if (noteDialog.isNew) {
+          setNotes((prev) => prev.filter((note) => note.id !== noteDialog.noteId));
+        } else {
+          setNotes((prev) =>
+            prev.map((note) =>
+              note.id === noteDialog.noteId
+                ? { ...note, ...noteDialog.snapshot }
+                : note
+            )
+          );
+        }
+      }
+
+      setNoteDialog(null);
+      setActiveNoteId("");
+      setActiveNoteColor("");
+      noteSelectionRef.current = { noteId: "", range: null };
+    }
+
+    function handleNoteTitleChange(noteId, event) {
+      const value = event.target.value;
+      setNotes((prev) =>
+        prev.map((note) => (note.id === noteId ? { ...note, title: value } : note))
+      );
+    }
+
+    function finalizeNote(note) {
+      if (!note) {
+        return null;
+      }
+
+      const resolved = resolveNoteTitleAndBody(note.title, note.text || "");
+      const title = String(resolved.title || "").trim();
+      const body = sanitizeNoteHtml(resolved.body || "");
+
+      if (!title && !getPlainTextFromHtml(body).trim()) {
+        return null;
+      }
+
+      return {
+        ...note,
+        title,
+        text: body,
+        status: normalizeNoteStatus(note.status),
+        timestamp: String(note.timestamp || formatNoteTimestamp(new Date())).trim(),
+      };
+    }
+
+    function handleSaveNoteDialog() {
+      if (!noteDialog) {
+        return;
+      }
+
+      const note = getNoteById(noteDialog.noteId);
+      const finalized = finalizeNote(note);
+
+      if (!finalized) {
+        setAlert({
+          type: "error",
+          text: "Enter a note title or details before saving the note.",
+        });
+        return;
+      }
+
+      setNotes((prev) =>
+        prev.map((item) => (item.id === finalized.id ? finalized : item))
+      );
+      closeNoteDialog(false);
     }
 
     function placeCaretAtEnd(noteId) {
@@ -5318,12 +5499,8 @@
     function handleAddNote() {
       const newNote = createNewEditorNote();
       setNotes((prev) => [newNote].concat(prev));
-      setActiveNoteId(newNote.id);
-      setActiveNoteColor("");
       window.setTimeout(() => {
-        if (restoreNoteSelection(newNote.id)) {
-          placeCaretAtEnd(newNote.id);
-        }
+        openNoteDialog(newNote.id, true);
       }, 0);
     }
 
@@ -5489,6 +5666,9 @@
     }
 
     function handleRemoveNote(noteId) {
+      if (noteDialog && noteDialog.noteId === noteId) {
+        setNoteDialog(null);
+      }
       if (activeNoteId === noteId) {
         setActiveNoteId("");
         setActiveNoteColor("");
@@ -5674,28 +5854,19 @@
 
     const formDisabled = !xrm || loading.saving;
     const topActionDisabled = !xrm || loading.saving || loading.workSchedules;
+    const showDetailsCard = panelMode === "create" || detailsExpanded;
     const companyOptions = companies.map((company) =>
       h("option", { key: company.id, value: company.id }, company.name)
     );
     const clientOptions = clients.map((client) =>
       h("option", { key: client.id, value: client.id }, client.name)
     );
+    const noteDialogRecord = noteDialog ? getNoteById(noteDialog.noteId) : null;
 
     const editorTitle =
       panelMode === "create"
         ? "Create Work"
-        : String(form.name || "").trim() || "Update Work";
-
-    const summaryCompany = form.companyId
-      ? getOptionLabel(companies, form.companyId, "No company")
-      : "No company";
-
-    const summaryClient = form.clientId
-      ? getOptionLabel(clients, form.clientId, "No client")
-      : "No client";
-
-    const summaryEta =
-      formatShortDate(form.eta || form.endDate || form.startDate) || "Not set";
+        : String(form.name || "").trim() || "Untitled work";
 
     const saveLabel = loading.saving
       ? panelMode === "create"
@@ -5706,10 +5877,205 @@
       : "Update Work";
 
     const detailsToggleLabel = detailsExpanded ? "Hide Details" : "Edit Details";
-    const noteToolbarDisabled = formDisabled || !activeNoteId;
-    const noteToolbarHint = noteToolbarDisabled
-      ? "Focus a note to use formatting."
-      : "Formatting applies to the active note.";
+    const noteModalSaveLabel =
+      noteDialog && noteDialog.isNew ? "Save Note" : "Save";
+    const noteDialogToneClass = noteDialogRecord
+      ? getInlineNoteToneClass(noteDialogRecord.status)
+      : "";
+    const noteModal =
+      noteDialogRecord
+        ? h(
+            "div",
+            {
+              className: "note-modal-backdrop",
+              role: "dialog",
+              "aria-modal": "true",
+              "aria-labelledby": "note-modal-heading",
+            },
+            h(
+              "div",
+              { className: "note-modal-shell" },
+              h(
+                "section",
+                {
+                  className: `note-modal ${noteDialogToneClass}`.trim(),
+                },
+                h(
+                  "div",
+                  { className: "note-modal-header" },
+                  h(
+                    "div",
+                    { className: "note-modal-title-group" },
+                    h(
+                      "h2",
+                      {
+                        id: "note-modal-heading",
+                        className: "note-modal-heading",
+                      },
+                      noteDialog && noteDialog.isNew ? "New Note" : "Edit Note"
+                    ),
+                    h(
+                      "p",
+                      { className: "note-modal-timestamp" },
+                      noteDialogRecord.timestamp
+                        ? noteDialogRecord.timestamp
+                        : "Add a title and details for this note."
+                    )
+                  ),
+                  h(
+                    "div",
+                    { className: "note-modal-actions" },
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn-secondary compact",
+                        onClick: () => closeNoteDialog(true),
+                        disabled: formDisabled,
+                      },
+                      "Cancel"
+                    ),
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn-primary",
+                        onClick: handleSaveNoteDialog,
+                        disabled: formDisabled,
+                      },
+                      noteModalSaveLabel
+                    )
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "note-modal-grid" },
+                  h(
+                    FormField,
+                    { id: "tm-note-title", label: "Note Title", full: true },
+                    h("input", {
+                      id: "tm-note-title",
+                      type: "text",
+                      value: noteDialogRecord.title || "",
+                      onChange: (event) =>
+                        handleNoteTitleChange(noteDialogRecord.id, event),
+                      disabled: formDisabled,
+                      placeholder: "Enter note title",
+                    })
+                  ),
+                  h(
+                    FormField,
+                    { id: "tm-note-progress", label: "Progress" },
+                    h(
+                      "select",
+                      {
+                        id: "tm-note-progress",
+                        className: "modal-note-status",
+                        value: noteDialogRecord.status,
+                        onChange: (event) =>
+                          handleNoteStatusChange(noteDialogRecord.id, event),
+                        disabled: formDisabled,
+                      },
+                      NOTE_STATUS_OPTIONS.map((option) =>
+                        h(
+                          "option",
+                          { key: option.value, value: option.value },
+                          option.label
+                        )
+                      )
+                    )
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "note-modal-toolbar" },
+                  h(
+                    "span",
+                    { className: "note-modal-toolbar-hint" },
+                    "Formatting applies to the current note details."
+                  ),
+                  h(
+                    "div",
+                    { className: "note-modal-toolbar-actions" },
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "note-tool-button",
+                        onMouseDown: (event) => event.preventDefault(),
+                        onClick: handleInsertTimestamp,
+                        disabled: formDisabled,
+                      },
+                      "Timestamp"
+                    ),
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: `note-tool-button note-tool-button-color${
+                          activeNoteColor === "#dc2626" ? " active" : ""
+                        }`,
+                        onMouseDown: (event) => event.preventDefault(),
+                        onClick: () => handleApplyColor("#dc2626"),
+                        disabled: formDisabled,
+                      },
+                      h("span", {
+                        className: "note-tool-swatch",
+                        style: { backgroundColor: "#dc2626" },
+                        "aria-hidden": "true",
+                      }),
+                      "Red"
+                    ),
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: `note-tool-button note-tool-button-color${
+                          activeNoteColor === "#15803d" ? " active" : ""
+                        }`,
+                        onMouseDown: (event) => event.preventDefault(),
+                        onClick: () => handleApplyColor("#15803d"),
+                        disabled: formDisabled,
+                      },
+                      h("span", {
+                        className: "note-tool-swatch",
+                        style: { backgroundColor: "#15803d" },
+                        "aria-hidden": "true",
+                      }),
+                      "Green"
+                    )
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "note-modal-editor-wrap" },
+                  h(
+                    "div",
+                    {
+                      className: "note-modal-editor",
+                      contentEditable: !formDisabled,
+                      suppressContentEditableWarning: true,
+                      role: "textbox",
+                      "aria-multiline": "true",
+                      "data-placeholder": "Write note details",
+                      ref: (node) =>
+                        setNoteRef(noteDialogRecord.id, node, noteDialogRecord.text),
+                      onInput: (event) =>
+                        handleNoteInput(noteDialogRecord.id, event),
+                      onFocus: () => handleNoteFocus(noteDialogRecord.id),
+                      onBlur: (event) =>
+                        handleNoteBlur(noteDialogRecord.id, event),
+                      onPaste: (event) =>
+                        handleNotePaste(noteDialogRecord.id, event),
+                      onMouseUp: () => syncNoteSelection(noteDialogRecord.id),
+                      onKeyUp: () => syncNoteSelection(noteDialogRecord.id),
+                    }
+                  )
+                )
+              )
+            )
+          )
+        : null;
 
     const emptyState = h(
       "section",
@@ -5717,7 +6083,7 @@
       h(
         "p",
         { className: "workspace-empty-message" },
-        "Select a work item from the left or click the add icon to create a new item."
+        "Select a work item from the left or click the add icon to create one."
       )
     );
 
@@ -5731,81 +6097,63 @@
               onSubmit: panelMode === "create" ? handleCreate : handleUpdate,
             },
             h(
-              "section",
-              { className: "editor-summary-card" },
+              "div",
+              { className: "editor-title-bar" },
               h(
                 "div",
-                { className: "editor-summary-header" },
-                h(
-                  "div",
-                  null,
-                  h(
-                    "p",
-                    { className: "editor-eyebrow" },
-                    panelMode === "create" ? "New Work Item" : "Record Editor"
-                  ),
-                  h("h2", { className: "editor-title" }, editorTitle)
-                ),
-                h(
-                  "div",
-                  { className: "editor-toolbar" },
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "btn-secondary",
-                      onClick: () => setDetailsExpanded((prev) => !prev),
-                      disabled: formDisabled,
-                    },
-                    detailsToggleLabel
-                  ),
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "btn-secondary",
-                      onClick: handleFormReset,
-                      disabled: formDisabled,
-                    },
-                    "Reset"
-                  ),
-                  h(
-                    "button",
-                    {
-                      type: "submit",
-                      className: "btn-primary",
-                      disabled: formDisabled,
-                    },
-                    saveLabel
-                  )
-                )
+                { className: "editor-title-copy" },
+                h("h2", { className: "editor-title" }, editorTitle)
               ),
               h(
                 "div",
-                { className: "editor-summary-grid" },
-                h(SummaryTile, { label: "Company", value: summaryCompany }),
-                h(SummaryTile, { label: "Client", value: summaryClient }),
-                h(SummaryTile, {
-                  label: "Status",
-                  value: STATUS_LABELS[form.status] || "Not set",
-                  chipClass: getWorkStatusChipClass(form.status),
-                }),
-                h(SummaryTile, {
-                  label: "Priority",
-                  value: PRIORITY_LABELS[form.priority] || "Not set",
-                  chipClass: getWorkPriorityChipClass(form.priority),
-                }),
-                h(SummaryTile, { label: "ETA", value: summaryEta }),
+                { className: "editor-toolbar" },
+                panelMode === "edit"
+                  ? h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn-secondary",
+                        onClick: () => setDetailsExpanded((prev) => !prev),
+                        disabled: formDisabled,
+                      },
+                      detailsToggleLabel
+                    )
+                  : null,
+                h(
+                  "button",
+                  {
+                    type: "submit",
+                    className: "btn-primary",
+                    disabled: formDisabled,
+                  },
+                  saveLabel
+                )
               )
             ),
-            detailsExpanded
+            showDetailsCard
               ? h(
                   "section",
                   { className: "editor-form-card editor-details-card" },
                   h(
                     "div",
                     { className: "editor-notes-header" },
-                    h("h3", { className: "editor-section-title" }, "Edit Details")
+                    h(
+                      "h3",
+                      { className: "editor-section-title" },
+                      panelMode === "create" ? "Work Details" : "Edit Details"
+                    ),
+                    panelMode === "edit"
+                      ? h(
+                          "button",
+                          {
+                            type: "button",
+                            className: "btn-secondary compact",
+                            onClick: handleFormReset,
+                            disabled: formDisabled,
+                          },
+                          "Reset"
+                        )
+                      : null
                   ),
                   h(
                     "div",
@@ -5958,63 +6306,17 @@
               { className: "editor-form-card editor-notes-card" },
               h(
                 "div",
-                { className: "editor-notes-topbar" },
+                { className: "editor-notes-header" },
+                h("h3", { className: "editor-section-title" }, "Notes"),
                 h(
-                  "div",
-                  { className: "editor-notes-header" },
-                  h("h3", { className: "editor-section-title" }, "Notes"),
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "btn-secondary compact",
-                      onClick: handleAddNote,
-                      disabled: formDisabled,
-                    },
-                    "+ Note"
-                  )
-                ),
-                h(
-                  "div",
-                  { className: "editor-notes-toolbar" },
-                  h("span", { className: "editor-notes-toolbar-hint" }, noteToolbarHint),
-                  h(
-                    "div",
-                    { className: "editor-notes-toolbar-actions" },
-                    h(
-                      "button",
-                      {
-                        type: "button",
-                        className: "note-tool-button",
-                        onMouseDown: (event) => event.preventDefault(),
-                        onClick: handleInsertTimestamp,
-                        disabled: noteToolbarDisabled,
-                      },
-                      "Timestamp"
-                    ),
-                    NOTE_EDITOR_COLORS.map((option) =>
-                      h(
-                        "button",
-                        {
-                          key: option.value,
-                          type: "button",
-                          className:
-                            `note-tool-button note-tool-button-color` +
-                            (activeNoteColor === option.value ? " active" : ""),
-                          onMouseDown: (event) => event.preventDefault(),
-                          onClick: () => handleApplyColor(option.value),
-                          disabled: noteToolbarDisabled,
-                          title: `${option.label} text`,
-                          "aria-label": `${option.label} text`,
-                        },
-                        h("span", {
-                          className: "note-tool-swatch",
-                          style: { backgroundColor: option.value },
-                        }),
-                        option.label
-                      )
-                    )
-                  )
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn-secondary compact",
+                    onClick: handleAddNote,
+                    disabled: formDisabled,
+                  },
+                  "+ Note"
                 )
               ),
               notes.length
@@ -6032,63 +6334,56 @@
                         },
                         h(
                           "div",
-                          { className: "editor-note-header" },
+                          { className: "editor-note-main" },
                           h(
-                            "span",
-                            { className: "editor-note-timestamp" },
-                            note.timestamp || ""
-                          ),
-                          h(
-                            "div",
-                            { className: "editor-note-controls" },
-                            h(
-                              "select",
-                              {
-                                className: "editor-note-status",
-                                value: note.status,
-                                disabled: formDisabled,
-                                onChange: (event) =>
-                                  handleNoteStatusChange(note.id, event),
-                              },
-                              NOTE_STATUS_OPTIONS.map((option) =>
-                                h(
-                                  "option",
-                                  { key: option.value, value: option.value },
-                                  option.label
-                                )
-                              )
-                            ),
-                            h(
-                              "button",
-                              {
-                                type: "button",
-                                className: "note-delete",
-                                onClick: () => handleRemoveNote(note.id),
-                                disabled: formDisabled,
-                                "aria-label": "Delete note",
-                                title: "Delete note",
-                              },
-                              h(IconGlyph, { name: "trash" })
-                            )
+                            "strong",
+                            { className: "editor-note-title" },
+                            getNoteDisplayTitle(note)
                           )
                         ),
-                        h("div", {
-                          className: "editor-note-text",
-                          contentEditable: !formDisabled,
-                          suppressContentEditableWarning: true,
-                          "data-placeholder": "Write a note",
-                          role: "textbox",
-                          tabIndex: formDisabled ? -1 : 0,
-                          "aria-label": "Note content",
-                          "aria-disabled": formDisabled ? "true" : undefined,
-                          onInput: (event) => handleNoteInput(note.id, event),
-                          onFocus: () => handleNoteFocus(note.id),
-                          onBlur: (event) => handleNoteBlur(note.id, event),
-                          onMouseUp: () => syncNoteSelection(note.id),
-                          onKeyUp: () => syncNoteSelection(note.id),
-                          onPaste: (event) => handleNotePaste(note.id, event),
-                          ref: (node) => setNoteRef(note.id, node, note.text),
-                        })
+                        h(
+                          "div",
+                          { className: "editor-note-actions" },
+                          h(
+                            "button",
+                            {
+                              type: "button",
+                              className: "note-detail-button",
+                              onClick: () => openNoteDialog(note.id, false),
+                              disabled: formDisabled,
+                            },
+                            "Details"
+                          ),
+                          h(
+                            "select",
+                            {
+                              className: "editor-note-status",
+                              value: note.status,
+                              disabled: formDisabled,
+                              onChange: (event) =>
+                                handleNoteStatusChange(note.id, event),
+                            },
+                            NOTE_STATUS_OPTIONS.map((option) =>
+                              h(
+                                "option",
+                                { key: option.value, value: option.value },
+                                option.label
+                              )
+                            )
+                          ),
+                          h(
+                            "button",
+                            {
+                              type: "button",
+                              className: "note-delete",
+                              onClick: () => handleRemoveNote(note.id),
+                              disabled: formDisabled,
+                              "aria-label": "Delete note",
+                              title: "Delete note",
+                            },
+                            h(IconGlyph, { name: "trash" })
+                          )
+                        )
                       )
                     )
                   )
@@ -6248,7 +6543,8 @@
           { className: "workspace-right-pane" },
           editorContent
         )
-      )
+      ),
+      noteModal
     );
   }
 
