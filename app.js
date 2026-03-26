@@ -481,6 +481,64 @@
     }));
   }
 
+  function splitNoteTimestamp(text) {
+    const normalized = String(text || "").replace(/\r/g, "").trim();
+    if (!normalized) {
+      return { timestamp: "", body: "" };
+    }
+
+    const lines = normalized.split("\n");
+    const firstLine = (lines[0] || "").trim();
+    const remaining = lines.slice(1).join("\n").trim();
+    const timestampPattern =
+      /^\d{1,2}\/\d{1,2}\/\d{4},?\s+\d{1,2}:\d{2}:\d{2}\s*(am|pm)$/i;
+
+    if (timestampPattern.test(firstLine)) {
+      return {
+        timestamp: firstLine,
+        body: remaining,
+      };
+    }
+
+    return {
+      timestamp: "",
+      body: normalized,
+    };
+  }
+
+  function createEditorNote(note) {
+    const parsed = splitNoteTimestamp(note ? note.text : "");
+    return {
+      id: note && note.id ? note.id : createNoteId(),
+      timestamp: note && note.timestamp ? String(note.timestamp) : parsed.timestamp,
+      text: parsed.body,
+      status: normalizeNoteStatus(note && note.status),
+    };
+  }
+
+  function createNewEditorNote() {
+    return {
+      id: createNoteId(),
+      timestamp: new Date().toLocaleString(),
+      text: "",
+      status: DEFAULT_NOTE_STATUS,
+    };
+  }
+
+  function serializeEditorNote(note) {
+    const body = String(note && note.text ? note.text : "").trim();
+    if (!body) {
+      return null;
+    }
+
+    const timestamp = String(note && note.timestamp ? note.timestamp : "").trim();
+    return {
+      id: note.id,
+      status: normalizeNoteStatus(note.status),
+      text: timestamp ? `${timestamp}\n\n${body}` : body,
+    };
+  }
+
   function startOfDay(value) {
     const date = new Date(value);
     date.setHours(0, 0, 0, 0);
@@ -4476,15 +4534,15 @@
   function getInlineNoteToneClass(value) {
     switch (String(value || "")) {
       case "done":
-        return "note-done";
+        return "note-row-done";
       case "rejected":
-        return "note-rejected";
+        return "note-row-rejected";
       case "moved-next-day":
-        return "note-moved-next-day";
+        return "note-row-moved-next-day";
       case "not-required":
-        return "note-not-required";
+        return "note-row-not-required";
       default:
-        return "note-in-progress";
+        return "note-row-in-progress";
     }
   }
 
@@ -4702,6 +4760,7 @@
     const [statusFilter, setStatusFilter] = useState("active");
     const [selectedId, setSelectedId] = useState("");
     const [panelMode, setPanelMode] = useState("empty");
+    const [detailsExpanded, setDetailsExpanded] = useState(false);
     const [loading, setLoading] = useState({
       companies: false,
       clients: false,
@@ -4733,6 +4792,10 @@
             ? String(record.tcrm_type)
             : DEFAULT_FORM.type,
       };
+    }
+
+    function resetNotesFromDescription(description) {
+      setNotes(parseNotesFromDescription(description || "").map(createEditorNote));
     }
 
     function setNoteRef(noteId, node) {
@@ -4983,16 +5046,24 @@
       }
     }, [filteredRecords, panelMode, selectedId, workSchedules]);
 
+    useEffect(() => {
+      if (panelMode === "empty") {
+        setDetailsExpanded(false);
+      }
+    }, [panelMode]);
+
     function handleSelectRecord(record) {
       setSelectedId(normalizeGuid(record.tcrm_workscheduleid));
       setPanelMode("edit");
+      setDetailsExpanded(false);
       setForm(buildFormFromRecord(record));
-      setNotes(parseNotesFromDescription(record.tcrm_description || ""));
+      resetNotesFromDescription(record.tcrm_description || "");
       setAlert(null);
     }
 
     function handleNewWork() {
       setPanelMode("create");
+      setDetailsExpanded(true);
       setSelectedId("");
       setForm({ ...DEFAULT_FORM, description: "" });
       setNotes([]);
@@ -5034,12 +5105,12 @@
       }
       if (selectedRecord) {
         setForm(buildFormFromRecord(selectedRecord));
-        setNotes(parseNotesFromDescription(selectedRecord.tcrm_description || ""));
+        resetNotesFromDescription(selectedRecord.tcrm_description || "");
       }
     }
 
     function handleAddNote() {
-      const newNote = createEmptyNote();
+      const newNote = createNewEditorNote();
       setNotes((prev) => [newNote].concat(prev));
       window.setTimeout(() => {
         const node = noteRefs.current[newNote.id];
@@ -5072,7 +5143,10 @@
     function buildPayload(mode) {
       const payload = {};
       const name = String(form.name || "").trim();
-      const description = buildDescriptionFromNotes(notes);
+      const notesForStorage = notes
+        .map((note) => serializeEditorNote(note))
+        .filter(Boolean);
+      const description = buildDescriptionFromNotes(notesForStorage);
       const descriptionText = getPlainTextFromHtml(description).trim();
 
       if (name) {
@@ -5271,6 +5345,8 @@
       ? "Create Work"
       : "Update Work";
 
+    const detailsToggleLabel = detailsExpanded ? "Hide Details" : "Edit Details";
+
     const emptyState = h(
       "section",
       { className: "workspace-empty-shell" },
@@ -5314,6 +5390,16 @@
                     {
                       type: "button",
                       className: "btn-secondary",
+                      onClick: () => setDetailsExpanded((prev) => !prev),
+                      disabled: formDisabled,
+                    },
+                    detailsToggleLabel
+                  ),
+                  h(
+                    "button",
+                    {
+                      type: "button",
+                      className: "btn-secondary",
                       onClick: handleFormReset,
                       disabled: formDisabled,
                     },
@@ -5348,225 +5434,247 @@
                 h(SummaryTile, { label: "ETA", value: summaryEta }),
               )
             ),
-            h(
-              "section",
-              { className: "editor-form-card" },
-              h(
-                "div",
-                { className: "editor-form-grid" },
-                h(
-                  FormField,
-                  { id: "tm-work-name", label: "Work Name", full: true },
-                  h("input", {
-                    id: "tm-work-name",
-                    name: "name",
-                    type: "text",
-                    value: form.name,
-                    onChange: handleChange,
-                    disabled: formDisabled,
-                    placeholder: "Enter work name",
-                  })
-                ),
-                h(
-                  FormField,
-                  { id: "tm-work-company", label: "Company" },
+            detailsExpanded
+              ? h(
+                  "section",
+                  { className: "editor-form-card editor-details-card" },
                   h(
-                    "select",
-                    {
-                      id: "tm-work-company",
-                      name: "companyId",
-                      value: form.companyId,
-                      onChange: handleChange,
-                      disabled: formDisabled || loading.companies,
-                    },
+                    "div",
+                    { className: "editor-notes-header" },
+                    h("h3", { className: "editor-section-title" }, "Edit Details")
+                  ),
+                  h(
+                    "div",
+                    { className: "editor-form-grid" },
                     h(
-                      "option",
-                      { value: "" },
-                      loading.companies ? "Loading companies..." : "No company"
+                      FormField,
+                      { id: "tm-work-name", label: "Work Name", full: true },
+                      h("input", {
+                        id: "tm-work-name",
+                        name: "name",
+                        type: "text",
+                        value: form.name,
+                        onChange: handleChange,
+                        disabled: formDisabled,
+                        placeholder: "Enter work name",
+                      })
                     ),
-                    companyOptions
-                  )
-                ),
-                h(
-                  FormField,
-                  { id: "tm-work-client", label: "Client" },
-                  h(
-                    "select",
-                    {
-                      id: "tm-work-client",
-                      name: "clientId",
-                      value: form.clientId,
-                      onChange: handleChange,
-                      disabled: formDisabled || loading.clients,
-                    },
                     h(
-                      "option",
-                      { value: "" },
-                      loading.clients ? "Loading clients..." : "No client"
-                    ),
-                    clientOptions
-                  )
-                ),
-                h(
-                  FormField,
-                  { id: "tm-work-type", label: "Type" },
-                  h(
-                    "select",
-                    {
-                      id: "tm-work-type",
-                      name: "type",
-                      value: form.type,
-                      onChange: handleChange,
-                      disabled: formDisabled,
-                    },
-                    TYPE_OPTIONS.map((option) =>
-                      h("option", { key: option.value, value: option.value }, option.label)
-                    )
-                  )
-                ),
-                h(
-                  FormField,
-                  { id: "tm-work-status", label: "Status" },
-                  h(
-                    "select",
-                    {
-                      id: "tm-work-status",
-                      name: "status",
-                      value: form.status,
-                      onChange: handleChange,
-                      disabled: formDisabled,
-                    },
-                    STATUS_OPTIONS.map((option) =>
-                      h("option", { key: option.value, value: option.value }, option.label)
-                    )
-                  )
-                ),
-                h(
-                  FormField,
-                  { id: "tm-work-priority", label: "Priority" },
-                  h(
-                    "select",
-                    {
-                      id: "tm-work-priority",
-                      name: "priority",
-                      value: form.priority,
-                      onChange: handleChange,
-                      disabled: formDisabled,
-                    },
-                    PRIORITY_OPTIONS.map((option) =>
-                      h("option", { key: option.value, value: option.value }, option.label)
-                    )
-                  )
-                ),
-                h(
-                  FormField,
-                  { id: "tm-work-start", label: "Start Date" },
-                  h("input", {
-                    id: "tm-work-start",
-                    name: "startDate",
-                    type: "datetime-local",
-                    value: form.startDate,
-                    onChange: handleChange,
-                    disabled: formDisabled,
-                  })
-                ),
-                h(
-                  FormField,
-                  { id: "tm-work-end", label: "End Date" },
-                  h("input", {
-                    id: "tm-work-end",
-                    name: "endDate",
-                    type: "datetime-local",
-                    value: form.endDate,
-                    onChange: handleChange,
-                    disabled: formDisabled,
-                  })
-                ),
-                h(
-                  FormField,
-                  { id: "tm-work-eta", label: "ETA" },
-                  h("input", {
-                    id: "tm-work-eta",
-                    name: "eta",
-                    type: "datetime-local",
-                    value: form.eta,
-                    onChange: handleChange,
-                    disabled: formDisabled,
-                  })
-                )
-              ),
-              h(
-                "section",
-                { className: "editor-section" },
-                h(
-                  "div",
-                  { className: "editor-notes-header" },
-                  h("h3", { className: "editor-section-title" }, "Inline Notes"),
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "btn-secondary compact",
-                      onClick: handleAddNote,
-                      disabled: formDisabled,
-                    },
-                    "+ Note"
-                  )
-                ),
-                notes.length
-                  ? h(
-                      "div",
-                      { className: "editor-notes-list" },
-                      notes.map((note) =>
+                      FormField,
+                      { id: "tm-work-company", label: "Company" },
+                      h(
+                        "select",
+                        {
+                          id: "tm-work-company",
+                          name: "companyId",
+                          value: form.companyId,
+                          onChange: handleChange,
+                          disabled: formDisabled || loading.companies,
+                        },
                         h(
-                          "div",
-                          {
-                            key: note.id,
-                            className: `editor-note-row ${getInlineNoteToneClass(
-                              note.status
-                            )}`,
-                          },
-                          h("textarea", {
-                            value: note.text,
-                            rows: 3,
-                            placeholder: "Write a note",
-                            disabled: formDisabled,
-                            onChange: (event) => handleNoteInput(note.id, event),
-                            ref: (node) => setNoteRef(note.id, node),
-                          }),
-                          h(
-                            "select",
-                            {
-                              value: note.status,
-                              disabled: formDisabled,
-                              onChange: (event) =>
-                                handleNoteStatusChange(note.id, event),
-                            },
-                            NOTE_STATUS_OPTIONS.map((option) =>
-                              h(
-                                "option",
-                                { key: option.value, value: option.value },
-                                option.label
-                              )
-                            )
-                          ),
-                          h(
-                            "button",
-                            {
-                              type: "button",
-                              className: "note-delete",
-                              onClick: () => handleRemoveNote(note.id),
-                              disabled: formDisabled,
-                              "aria-label": "Delete note",
-                              title: "Delete note",
-                            },
-                            h(IconGlyph, { name: "trash" })
-                          )
+                          "option",
+                          { value: "" },
+                          loading.companies ? "Loading companies..." : "No company"
+                        ),
+                        companyOptions
+                      )
+                    ),
+                    h(
+                      FormField,
+                      { id: "tm-work-client", label: "Client" },
+                      h(
+                        "select",
+                        {
+                          id: "tm-work-client",
+                          name: "clientId",
+                          value: form.clientId,
+                          onChange: handleChange,
+                          disabled: formDisabled || loading.clients,
+                        },
+                        h(
+                          "option",
+                          { value: "" },
+                          loading.clients ? "Loading clients..." : "No client"
+                        ),
+                        clientOptions
+                      )
+                    ),
+                    h(
+                      FormField,
+                      { id: "tm-work-type", label: "Type" },
+                      h(
+                        "select",
+                        {
+                          id: "tm-work-type",
+                          name: "type",
+                          value: form.type,
+                          onChange: handleChange,
+                          disabled: formDisabled,
+                        },
+                        TYPE_OPTIONS.map((option) =>
+                          h("option", { key: option.value, value: option.value }, option.label)
                         )
                       )
+                    ),
+                    h(
+                      FormField,
+                      { id: "tm-work-status", label: "Status" },
+                      h(
+                        "select",
+                        {
+                          id: "tm-work-status",
+                          name: "status",
+                          value: form.status,
+                          onChange: handleChange,
+                          disabled: formDisabled,
+                        },
+                        STATUS_OPTIONS.map((option) =>
+                          h("option", { key: option.value, value: option.value }, option.label)
+                        )
+                      )
+                    ),
+                    h(
+                      FormField,
+                      { id: "tm-work-priority", label: "Priority" },
+                      h(
+                        "select",
+                        {
+                          id: "tm-work-priority",
+                          name: "priority",
+                          value: form.priority,
+                          onChange: handleChange,
+                          disabled: formDisabled,
+                        },
+                        PRIORITY_OPTIONS.map((option) =>
+                          h("option", { key: option.value, value: option.value }, option.label)
+                        )
+                      )
+                    ),
+                    h(
+                      FormField,
+                      { id: "tm-work-start", label: "Start Date" },
+                      h("input", {
+                        id: "tm-work-start",
+                        name: "startDate",
+                        type: "datetime-local",
+                        value: form.startDate,
+                        onChange: handleChange,
+                        disabled: formDisabled,
+                      })
+                    ),
+                    h(
+                      FormField,
+                      { id: "tm-work-end", label: "End Date" },
+                      h("input", {
+                        id: "tm-work-end",
+                        name: "endDate",
+                        type: "datetime-local",
+                        value: form.endDate,
+                        onChange: handleChange,
+                        disabled: formDisabled,
+                      })
+                    ),
+                    h(
+                      FormField,
+                      { id: "tm-work-eta", label: "ETA" },
+                      h("input", {
+                        id: "tm-work-eta",
+                        name: "eta",
+                        type: "datetime-local",
+                        value: form.eta,
+                        onChange: handleChange,
+                        disabled: formDisabled,
+                      })
                     )
-                  : h("div", { className: "editor-note-empty" }, "No notes yet.")
-              )
+                  )
+                )
+              : null,
+            h(
+              "section",
+              { className: "editor-form-card editor-notes-card" },
+              h(
+                "div",
+                { className: "editor-notes-header" },
+                h("h3", { className: "editor-section-title" }, "Notes"),
+                h(
+                  "button",
+                  {
+                    type: "button",
+                    className: "btn-secondary compact",
+                    onClick: handleAddNote,
+                    disabled: formDisabled,
+                  },
+                  "+ Note"
+                )
+              ),
+              notes.length
+                ? h(
+                    "div",
+                    { className: "editor-notes-list" },
+                    notes.map((note) =>
+                      h(
+                        "div",
+                        {
+                          key: note.id,
+                          className: `editor-note-row ${getInlineNoteToneClass(
+                            note.status
+                          )}`,
+                        },
+                        h(
+                          "div",
+                          { className: "editor-note-header" },
+                          h(
+                            "span",
+                            { className: "editor-note-timestamp" },
+                            note.timestamp || ""
+                          ),
+                          h(
+                            "div",
+                            { className: "editor-note-controls" },
+                            h(
+                              "select",
+                              {
+                                className: "editor-note-status",
+                                value: note.status,
+                                disabled: formDisabled,
+                                onChange: (event) =>
+                                  handleNoteStatusChange(note.id, event),
+                              },
+                              NOTE_STATUS_OPTIONS.map((option) =>
+                                h(
+                                  "option",
+                                  { key: option.value, value: option.value },
+                                  option.label
+                                )
+                              )
+                            ),
+                            h(
+                              "button",
+                              {
+                                type: "button",
+                                className: "note-delete",
+                                onClick: () => handleRemoveNote(note.id),
+                                disabled: formDisabled,
+                                "aria-label": "Delete note",
+                                title: "Delete note",
+                              },
+                              h(IconGlyph, { name: "trash" })
+                            )
+                          )
+                        ),
+                        h("textarea", {
+                          className: "editor-note-text",
+                          value: note.text,
+                          rows: 4,
+                          placeholder: "Write a note",
+                          disabled: formDisabled,
+                          onChange: (event) => handleNoteInput(note.id, event),
+                          ref: (node) => setNoteRef(note.id, node),
+                        })
+                      )
+                    )
+                  )
+                : h("div", { className: "editor-note-empty" }, "No notes yet.")
             )
           )
         : emptyState;
