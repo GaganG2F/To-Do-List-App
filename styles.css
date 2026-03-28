@@ -1297,34 +1297,18 @@ textarea {
   height: 100%;
   display: flex;
   flex-direction: column;
-  gap: 16px;
-  padding: 22px;
+  gap: 14px;
+  padding: 20px 22px 22px;
   border: 1px solid var(--border);
-  border-radius: 26px;
+  border-radius: 24px;
   background: #ffffff;
-  box-shadow: 0 24px 60px rgba(15, 23, 42, 0.16);
+  box-shadow: 0 18px 48px rgba(15, 23, 42, 0.14);
 }
 
-.note-modal.note-row-done {
-  background: #ecfdf3;
-  border-color: #86efac;
-}
-
-.note-modal.note-row-rejected {
-  background: #fef2f2;
-  border-color: #fca5a5;
-}
-
-.note-modal.note-row-moved-next-day {
-  background: #fffbeb;
-  border-color: #fde68a;
-}
-
-.note-modal.note-row-not-required {
-  background: #f3f4f6;
-  border-color: #d1d5db;
-}
-
+.note-modal.note-row-done,
+.note-modal.note-row-rejected,
+.note-modal.note-row-moved-next-day,
+.note-modal.note-row-not-required,
 .note-modal.note-row-in-progress {
   background: #ffffff;
   border-color: var(--border);
@@ -1332,27 +1316,54 @@ textarea {
 
 .note-modal-header {
   display: flex;
-  align-items: flex-start;
+  align-items: center;
   justify-content: space-between;
   gap: 16px;
+  flex-wrap: wrap;
 }
 
-.note-modal-title-group {
+.note-modal-header-main {
   min-width: 0;
+  flex: 1 1 640px;
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  flex-wrap: wrap;
 }
 
-.note-modal-heading {
-  margin: 0;
-  font-size: 24px;
+.note-modal-last-modified {
+  min-width: 170px;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+}
+
+.note-modal-last-modified-label {
+  font-size: 11px;
   line-height: 1.2;
   font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--text-secondary);
 }
 
-.note-modal-timestamp {
-  margin: 6px 0 0;
-  font-size: 13px;
-  line-height: 1.5;
+.note-modal-last-modified-value {
+  font-size: 12px;
+  line-height: 1.4;
   color: var(--text-secondary);
+  white-space: nowrap;
+}
+
+.note-modal-title-input {
+  flex: 1 1 320px;
+  min-width: 240px;
+  height: 44px;
+  padding: 0 14px;
+  border-radius: 14px;
+}
+
+.note-modal-status-select {
+  flex: 0 0 184px;
 }
 
 .note-modal-actions {
@@ -1360,45 +1371,56 @@ textarea {
   align-items: center;
   gap: 10px;
   flex-wrap: wrap;
+  flex-shrink: 0;
 }
 
-.note-modal-grid {
-  display: grid;
-  gap: 14px;
-  max-width: 520px;
+.note-modal-btn-cancel {
+  background: #fff5f5;
+  border-color: rgba(220, 38, 38, 0.16);
+  color: #dc2626;
+}
+
+.note-modal-btn-cancel:hover:not(:disabled) {
+  background: #fee2e2;
+}
+
+.note-modal-btn-save {
+  background: #15803d;
+  border-color: #15803d;
+  color: #ffffff;
+  box-shadow: 0 10px 24px rgba(21, 128, 61, 0.18);
+}
+
+.note-modal-btn-save:hover:not(:disabled) {
+  background: #166534;
+  border-color: #166534;
 }
 
 .note-modal-toolbar {
   display: flex;
   align-items: center;
-  justify-content: space-between;
-  gap: 14px;
-  padding: 14px 16px;
+  justify-content: flex-end;
+  gap: 10px;
+  padding: 10px 12px;
   border: 1px solid var(--border);
-  border-radius: 18px;
-  background: rgba(255, 255, 255, 0.82);
-}
-
-.note-modal-toolbar-hint {
-  font-size: 13px;
-  line-height: 1.5;
-  color: var(--text-secondary);
+  border-radius: 16px;
+  background: #ffffff;
 }
 
 .note-modal-toolbar-actions {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: 8px;
   flex-wrap: wrap;
 }
 
 .note-tool-button {
-  min-height: 40px;
-  padding: 0 14px;
+  min-height: 34px;
+  padding: 0 12px;
   background: #ffffff;
   border-color: var(--border);
   box-shadow: none;
-  font-size: 14px;
+  font-size: 13px;
   font-weight: 600;
 }
 
@@ -1407,24 +1429,40 @@ textarea {
   transform: none;
 }
 
-.note-tool-button-color.active {
-  border-color: #f3c7c2;
-  background: #fff7f5;
-  box-shadow: none;
+.note-tool-swatch-button {
+  width: 34px;
+  min-width: 34px;
+  padding: 0;
+}
+
+.note-tool-swatch-button.active {
+  border-color: #cbd5e1;
+  background: #ffffff;
+  box-shadow:
+    inset 0 0 0 2px #ffffff,
+    0 0 0 2px rgba(148, 163, 184, 0.26);
+}
+
+.note-tool-swatch {
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  flex: 0 0 16px;
+  box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.42);
 }
 
 .note-modal-editor-wrap {
   min-height: 0;
   flex: 1;
-  padding: 16px;
+  padding: 14px 16px;
   border: 1px solid var(--border);
-  border-radius: 22px;
-  background: rgba(255, 255, 255, 0.88);
+  border-radius: 20px;
+  background: #ffffff;
 }
 
 .note-modal-editor {
   height: 100%;
-  min-height: 320px;
+  min-height: 340px;
   outline: none;
   overflow-y: auto;
   line-height: 1.7;
@@ -1471,6 +1509,18 @@ textarea {
   .note-modal-actions,
   .note-modal-toolbar-actions {
     justify-content: stretch;
+  }
+
+  .note-modal-header-main {
+    width: 100%;
+    flex-direction: column;
+    align-items: stretch;
+  }
+
+  .note-modal-last-modified,
+  .note-modal-title-input,
+  .note-modal-status-select {
+    min-width: 0;
   }
 
   .editor-note-status,
