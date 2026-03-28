@@ -40,15 +40,11 @@
     { value: "not-required", label: "Not required" },
   ];
 
-  const NOTE_COLOR_OPTIONS = [
-    { value: "#3a7b81", label: "Teal" },
-    { value: "#e2231a", label: "Red" },
-    { value: "#2563eb", label: "Blue" },
-    { value: "#16a34a", label: "Green" },
-    { value: "#f97316", label: "Orange" },
-    { value: "#7c3aed", label: "Purple" },
-    { value: "#111827", label: "Dark" },
+  const NOTE_EDITOR_COLORS = [
+    { value: "#e1251b", label: "Red" },
+    { value: "#15803d", label: "Green" },
   ];
+  const NOTE_COLOR_OPTIONS = NOTE_EDITOR_COLORS;
 
   const STATUS_FILTER_OPTIONS = [
     { value: "active", label: "Active" },
@@ -96,6 +92,22 @@
   }, {});
 
   const DEFAULT_NOTE_STATUS = NOTE_STATUS_OPTIONS[0].value;
+  const NOTE_TIMESTAMP_PATTERN =
+    /^\d{1,2}\/\d{1,2}\/\d{4},?\s+\d{1,2}:\d{2}:\d{2}\s*(am|pm)$/i;
+  const NOTE_ALLOWED_COLOR_VALUES = {
+    "#e1251b": "#e1251b",
+    "#e2231a": "#e1251b",
+    "#c81f17": "#e1251b",
+    "rgb(225,37,27)": "#e1251b",
+    "rgb(226,35,26)": "#e1251b",
+    "rgb(200,31,23)": "#e1251b",
+    red: "#e1251b",
+    "#15803d": "#15803d",
+    "#16a34a": "#15803d",
+    "rgb(21,128,61)": "#15803d",
+    "rgb(22,163,74)": "#15803d",
+    green: "#15803d",
+  };
 
   const PRIORITY_LABELS = {
     594500000: "Low",
@@ -315,13 +327,35 @@
     return escapeHtml(text).replace(/\r?\n/g, "<br>");
   }
 
+  function stripZeroWidthCharacters(value) {
+    return String(value || "").replace(/\u200B/g, "");
+  }
+
   function getNotePlainText(html) {
     if (!html) {
       return "";
     }
     const container = document.createElement("div");
     container.innerHTML = html.replace(/<br\s*\/?>/gi, "\n");
-    return (container.textContent || "").replace(/\u00a0/g, " ").trim();
+    return stripZeroWidthCharacters(container.textContent || "")
+      .replace(/\u00a0/g, " ")
+      .trim();
+  }
+
+  function normalizeAllowedNoteColor(value) {
+    if (!value) {
+      return "";
+    }
+    const key = String(value).trim().toLowerCase().replace(/\s+/g, "");
+    return NOTE_ALLOWED_COLOR_VALUES[key] || "";
+  }
+
+  function formatNoteTimestamp(value = new Date()) {
+    const date = value instanceof Date ? value : new Date(value);
+    if (Number.isNaN(date.getTime())) {
+      return "";
+    }
+    return date.toLocaleString("en-IN");
   }
 
   function sanitizeNoteHtml(html) {
@@ -335,7 +369,9 @@
     const appendChildren = (source, target) => {
       Array.from(source.childNodes).forEach((child) => {
         if (child.nodeType === Node.TEXT_NODE) {
-          target.appendChild(document.createTextNode(child.nodeValue));
+          target.appendChild(
+            document.createTextNode(stripZeroWidthCharacters(child.nodeValue))
+          );
           return;
         }
         if (child.nodeType !== Node.ELEMENT_NODE) {
@@ -348,12 +384,23 @@
         }
         if (tag === "span" || tag === "font") {
           const span = document.createElement("span");
-          const color = child.getAttribute("color") || child.style.color;
+          const color = normalizeAllowedNoteColor(
+            child.getAttribute("color") || child.style.color
+          );
           if (color) {
             span.style.color = color;
           }
-          if (child.classList && child.classList.contains("timestamp-line")) {
+          if (
+            child.classList &&
+            child.classList.contains("timestamp-line")
+          ) {
             span.classList.add("timestamp-line");
+          }
+          if (
+            child.classList &&
+            child.classList.contains("timestamp-inline")
+          ) {
+            span.classList.add("timestamp-inline");
           }
           appendChildren(child, span);
           target.appendChild(span);
@@ -372,6 +419,8 @@
 
     appendChildren(container, output);
     let cleaned = output.innerHTML;
+    cleaned = cleaned.replace(/\u200B/g, "");
+    cleaned = cleaned.replace(/(<br\s*\/?>\s*){3,}/gi, "<br><br>");
     cleaned = cleaned.replace(/^(<br\s*\/?>\s*)+|(<br\s*\/?>\s*)+$/g, "");
     return cleaned;
   }
@@ -428,16 +477,22 @@
     }
     let index = 0;
     const lines = notes.reduce((acc, note) => {
-      const plainText = String(note.text || "").trim();
+      const resolved = resolveNoteTitleAndBody(note.title, note.text || "");
+      const safeHtml = sanitizeNoteHtml(resolved.body || "");
+      const title = String(resolved.title || "").trim();
+      const plainText = [title, getPlainTextFromHtml(safeHtml).trim()]
+        .join(" ")
+        .trim();
       if (!plainText) {
         return acc;
       }
       index += 1;
       const status = normalizeNoteStatus(note.status);
       const label = NOTE_STATUS_LABELS[status] || "";
-      const safeHtml = noteHtmlFromPlainText(plainText);
       acc.push(
-        `<div class="note-line" data-status="${status}">` +
+        `<div class="note-line" data-status="${status}" data-title="${escapeHtml(
+          title
+        )}">` +
           `<span class="note-index">${index}.</span>` +
           `<span class="note-text">${safeHtml}</span>` +
           ` <span class="note-status">[${escapeHtml(label)}]</span>` +
@@ -460,7 +515,13 @@
         const textNode = node.querySelector(".note-text");
         const html = textNode ? textNode.innerHTML : "";
         const status = normalizeNoteStatus(node.dataset.status);
-        return { id: createNoteId(), text: getNotePlainText(html), status };
+        const resolved = resolveNoteTitleAndBody(node.dataset.title, html);
+        return {
+          id: createNoteId(),
+          title: resolved.title,
+          text: resolved.body,
+          status,
+        };
       });
     }
     const plainText = getPlainTextFromHtml(description).trim();
@@ -476,13 +537,64 @@
     }
     return lines.map((line) => ({
       id: createNoteId(),
-      text: line,
+      title: line,
+      text: "",
       status: DEFAULT_NOTE_STATUS,
     }));
   }
 
   function splitNoteTimestamp(text) {
-    const normalized = String(text || "").replace(/\r/g, "").trim();
+    const safeHtml = sanitizeNoteHtml(text || "");
+    if (!safeHtml) {
+      return { timestamp: "", body: "" };
+    }
+
+    const container = document.createElement("div");
+    container.innerHTML = safeHtml;
+    const firstMeaningfulNode = Array.from(container.childNodes).find((child) => {
+      if (child.nodeType === Node.TEXT_NODE) {
+        return Boolean(stripZeroWidthCharacters(child.nodeValue).trim());
+      }
+      return true;
+    });
+
+    if (
+      firstMeaningfulNode &&
+      firstMeaningfulNode.nodeType === Node.ELEMENT_NODE &&
+      firstMeaningfulNode.tagName.toLowerCase() === "span" &&
+      firstMeaningfulNode.classList.contains("timestamp-line")
+    ) {
+      const timestamp = stripZeroWidthCharacters(
+        firstMeaningfulNode.textContent || ""
+      ).trim();
+      firstMeaningfulNode.remove();
+
+      while (container.firstChild) {
+        const firstChild = container.firstChild;
+        if (
+          firstChild.nodeType === Node.TEXT_NODE &&
+          !stripZeroWidthCharacters(firstChild.nodeValue).trim()
+        ) {
+          container.removeChild(firstChild);
+          continue;
+        }
+        if (
+          firstChild.nodeType === Node.ELEMENT_NODE &&
+          firstChild.tagName.toLowerCase() === "br"
+        ) {
+          container.removeChild(firstChild);
+          continue;
+        }
+        break;
+      }
+
+      return {
+        timestamp,
+        body: sanitizeNoteHtml(container.innerHTML),
+      };
+    }
+
+    const normalized = getNotePlainText(safeHtml).replace(/\r/g, "").trim();
     if (!normalized) {
       return { timestamp: "", body: "" };
     }
@@ -490,28 +602,28 @@
     const lines = normalized.split("\n");
     const firstLine = (lines[0] || "").trim();
     const remaining = lines.slice(1).join("\n").trim();
-    const timestampPattern =
-      /^\d{1,2}\/\d{1,2}\/\d{4},?\s+\d{1,2}:\d{2}:\d{2}\s*(am|pm)$/i;
 
-    if (timestampPattern.test(firstLine)) {
+    if (NOTE_TIMESTAMP_PATTERN.test(firstLine)) {
       return {
         timestamp: firstLine,
-        body: remaining,
+        body: noteHtmlFromPlainText(remaining),
       };
     }
 
     return {
       timestamp: "",
-      body: normalized,
+      body: safeHtml,
     };
   }
 
   function createEditorNote(note) {
     const parsed = splitNoteTimestamp(note ? note.text : "");
+    const resolved = resolveNoteTitleAndBody(note && note.title, parsed.body);
     return {
       id: note && note.id ? note.id : createNoteId(),
+      title: resolved.title,
       timestamp: note && note.timestamp ? String(note.timestamp) : parsed.timestamp,
-      text: parsed.body,
+      text: resolved.body,
       status: normalizeNoteStatus(note && note.status),
     };
   }
@@ -519,24 +631,71 @@
   function createNewEditorNote() {
     return {
       id: createNoteId(),
-      timestamp: new Date().toLocaleString(),
+      title: "",
+      timestamp: formatNoteTimestamp(new Date()),
       text: "",
       status: DEFAULT_NOTE_STATUS,
     };
   }
 
   function serializeEditorNote(note) {
-    const body = String(note && note.text ? note.text : "").trim();
-    if (!body) {
+    const resolved = resolveNoteTitleAndBody(
+      note && note.title,
+      note && note.text ? note.text : ""
+    );
+    const title = String(resolved.title || "").trim();
+    const bodyHtml = sanitizeNoteHtml(resolved.body || "");
+    const bodyPlainText = getPlainTextFromHtml(bodyHtml).trim();
+    if (!title && !bodyPlainText) {
       return null;
     }
 
     const timestamp = String(note && note.timestamp ? note.timestamp : "").trim();
+    const timestampHtml = timestamp
+      ? `<span class="timestamp-line">${escapeHtml(timestamp)}</span><br><br>`
+      : "";
+
     return {
       id: note.id,
+      title,
       status: normalizeNoteStatus(note.status),
-      text: timestamp ? `${timestamp}\n\n${body}` : body,
+      text: `${timestampHtml}${bodyHtml}`,
     };
+  }
+
+  function getNotePlainTextLines(html) {
+    return getNotePlainText(html)
+      .replace(/\r/g, "")
+      .split(/\n+/)
+      .map((line) => line.trim())
+      .filter(Boolean);
+  }
+
+  function resolveNoteTitleAndBody(title, html) {
+    const safeHtml = sanitizeNoteHtml(html || "");
+    const explicitTitle = String(title || "").trim();
+
+    if (explicitTitle) {
+      return { title: explicitTitle, body: safeHtml };
+    }
+
+    const lines = getNotePlainTextLines(safeHtml);
+    if (!lines.length) {
+      return { title: "", body: "" };
+    }
+
+    return {
+      title: lines[0],
+      body: noteHtmlFromPlainText(lines.slice(1).join("\n")),
+    };
+  }
+
+  function getNoteDisplayTitle(note) {
+    const resolved = resolveNoteTitleAndBody(
+      note && note.title,
+      note && note.text ? note.text : ""
+    );
+    return resolved.title || "Untitled note";
   }
 
   function startOfDay(value) {
@@ -4741,6 +4900,7 @@
 
     const xrm = xrmRef.current;
     const noteRefs = useRef({});
+    const noteSelectionRef = useRef({ noteId: "", range: null });
     const workScheduleSelect =
       "tcrm_workscheduleid,tcrm_name,tcrm_status,tcrm_priorityority," +
       "tcrm_startdate,tcrm_enddate,tcrm_eta,tcrm_description,tcrm_type," +
@@ -4761,6 +4921,9 @@
     const [selectedId, setSelectedId] = useState("");
     const [panelMode, setPanelMode] = useState("empty");
     const [detailsExpanded, setDetailsExpanded] = useState(false);
+    const [noteDialog, setNoteDialog] = useState(null);
+    const [activeNoteId, setActiveNoteId] = useState("");
+    const [activeNoteColor, setActiveNoteColor] = useState("");
     const [loading, setLoading] = useState({
       companies: false,
       clients: false,
@@ -4795,13 +4958,20 @@
     }
 
     function resetNotesFromDescription(description) {
+      noteSelectionRef.current = { noteId: "", range: null };
+      setNoteDialog(null);
+      setActiveNoteId("");
+      setActiveNoteColor("");
       setNotes(parseNotesFromDescription(description || "").map(createEditorNote));
     }
 
-    function setNoteRef(noteId, node) {
+    function setNoteRef(noteId, node, html) {
       if (node) {
         noteRefs.current[noteId] = node;
-        autoResizeTextarea(node);
+        const safeHtml = sanitizeNoteHtml(html || "");
+        if (sanitizeNoteHtml(node.innerHTML || "") !== safeHtml) {
+          node.innerHTML = safeHtml;
+        }
         return;
       }
       delete noteRefs.current[noteId];
@@ -5008,13 +5178,31 @@
     }, [xrm, form.companyId]);
 
     useEffect(() => {
-      notes.forEach((note) => {
-        const node = noteRefs.current[note.id];
-        if (node) {
-          autoResizeTextarea(node);
+      if (!alert || alert.type !== "success") {
+        return undefined;
+      }
+
+      const timeoutId = window.setTimeout(() => {
+        setAlert(null);
+      }, 2600);
+
+      return () => window.clearTimeout(timeoutId);
+    }, [alert]);
+
+    useEffect(() => {
+      if (!noteDialog) {
+        return undefined;
+      }
+
+      function handleWindowKeyDown(event) {
+        if (event.key === "Escape" && !loading.saving) {
+          closeNoteDialog(true);
         }
-      });
-    }, [notes]);
+      }
+
+      window.addEventListener("keydown", handleWindowKeyDown);
+      return () => window.removeEventListener("keydown", handleWindowKeyDown);
+    }, [noteDialog, loading.saving]);
 
     const filteredRecords = sortWorkRecords(
       workSchedules.filter((item) => matchesStatusFilter(item, statusFilter))
@@ -5067,6 +5255,9 @@
       setSelectedId("");
       setForm({ ...DEFAULT_FORM, description: "" });
       setNotes([]);
+      setActiveNoteId("");
+      setActiveNoteColor("");
+      noteSelectionRef.current = { noteId: "", range: null };
       setAlert(null);
     }
 
@@ -5101,6 +5292,10 @@
       if (panelMode === "create") {
         setForm({ ...DEFAULT_FORM, description: "" });
         setNotes([]);
+        setNoteDialog(null);
+        setActiveNoteId("");
+        setActiveNoteColor("");
+        noteSelectionRef.current = { noteId: "", range: null };
         return;
       }
       if (selectedRecord) {
@@ -5109,24 +5304,249 @@
       }
     }
 
+    function getNoteById(noteId) {
+      return notes.find((note) => note.id === noteId) || null;
+    }
+
+    function openNoteDialog(noteId, isNew = false) {
+      const note = getNoteById(noteId);
+      if (!note) {
+        return;
+      }
+
+      noteSelectionRef.current = { noteId, range: null };
+      setActiveNoteId(noteId);
+      setActiveNoteColor("");
+      setNoteDialog({
+        noteId,
+        isNew,
+        snapshot: {
+          title: note.title || "",
+          text: note.text || "",
+          status: note.status,
+          timestamp: note.timestamp || "",
+        },
+      });
+
+      window.setTimeout(() => {
+        const editor = noteRefs.current[noteId];
+        if (!editor) {
+          return;
+        }
+        editor.focus();
+        placeCaretAtEnd(noteId);
+      }, 0);
+    }
+
+    function closeNoteDialog(discardChanges = false) {
+      if (noteDialog && discardChanges) {
+        if (noteDialog.isNew) {
+          setNotes((prev) => prev.filter((note) => note.id !== noteDialog.noteId));
+        } else {
+          setNotes((prev) =>
+            prev.map((note) =>
+              note.id === noteDialog.noteId
+                ? { ...note, ...noteDialog.snapshot }
+                : note
+            )
+          );
+        }
+      }
+
+      setNoteDialog(null);
+      setActiveNoteId("");
+      setActiveNoteColor("");
+      noteSelectionRef.current = { noteId: "", range: null };
+    }
+
+    function handleNoteTitleChange(noteId, event) {
+      const value = event.target.value;
+      setNotes((prev) =>
+        prev.map((note) => (note.id === noteId ? { ...note, title: value } : note))
+      );
+    }
+
+    function finalizeNote(note) {
+      if (!note) {
+        return null;
+      }
+
+      const resolved = resolveNoteTitleAndBody(note.title, note.text || "");
+      const title = String(resolved.title || "").trim();
+      const body = sanitizeNoteHtml(resolved.body || "");
+
+      if (!title && !getPlainTextFromHtml(body).trim()) {
+        return null;
+      }
+
+      return {
+        ...note,
+        title,
+        text: body,
+        status: normalizeNoteStatus(note.status),
+        timestamp: String(note.timestamp || formatNoteTimestamp(new Date())).trim(),
+      };
+    }
+
+    function handleSaveNoteDialog() {
+      if (!noteDialog) {
+        return;
+      }
+
+      const note = getNoteById(noteDialog.noteId);
+      const finalized = finalizeNote(note);
+
+      if (!finalized) {
+        setAlert({
+          type: "error",
+          text: "Enter a note title or details before saving the note.",
+        });
+        return;
+      }
+
+      setNotes((prev) =>
+        prev.map((item) => (item.id === finalized.id ? finalized : item))
+      );
+      closeNoteDialog(false);
+    }
+
+    function placeCaretAtEnd(noteId) {
+      const editor = noteRefs.current[noteId];
+      if (!editor) {
+        return;
+      }
+
+      const selection = window.getSelection();
+      if (!selection) {
+        return;
+      }
+
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(range);
+      noteSelectionRef.current = { noteId, range: range.cloneRange() };
+    }
+
+    function syncNoteSelection(noteId) {
+      const editor = noteRefs.current[noteId];
+      const selection = window.getSelection();
+      if (!editor || !selection || selection.rangeCount === 0) {
+        return false;
+      }
+
+      const range = selection.getRangeAt(0);
+      if (!editor.contains(range.commonAncestorContainer)) {
+        return false;
+      }
+
+      noteSelectionRef.current = { noteId, range: range.cloneRange() };
+      setActiveNoteId(noteId);
+      return true;
+    }
+
+    function restoreNoteSelection(noteId) {
+      const editor = noteRefs.current[noteId];
+      if (!editor) {
+        return false;
+      }
+
+      editor.focus();
+
+      const selection = window.getSelection();
+      if (!selection) {
+        return false;
+      }
+
+      selection.removeAllRanges();
+      const savedSelection = noteSelectionRef.current;
+
+      if (savedSelection.noteId === noteId && savedSelection.range) {
+        try {
+          selection.addRange(savedSelection.range);
+          return true;
+        } catch (error) {
+          console.warn("Failed to restore note selection.", error);
+        }
+      }
+
+      placeCaretAtEnd(noteId);
+      return true;
+    }
+
+    function syncNoteHtmlState(
+      noteId,
+      node = noteRefs.current[noteId],
+      normalizeDom = false
+    ) {
+      if (!node) {
+        return "";
+      }
+
+      const safeHtml = sanitizeNoteHtml(node.innerHTML || "");
+      if (normalizeDom && node.innerHTML !== safeHtml) {
+        node.innerHTML = safeHtml;
+      }
+
+      setNotes((prev) =>
+        prev.map((note) => (note.id === noteId ? { ...note, text: safeHtml } : note))
+      );
+
+      return safeHtml;
+    }
+
     function handleAddNote() {
       const newNote = createNewEditorNote();
       setNotes((prev) => [newNote].concat(prev));
       window.setTimeout(() => {
-        const node = noteRefs.current[newNote.id];
-        if (node) {
-          node.focus();
-          autoResizeTextarea(node);
-        }
+        openNoteDialog(newNote.id, true);
       }, 0);
     }
 
     function handleNoteInput(noteId, event) {
-      autoResizeTextarea(event.target);
-      const text = event.target.value;
-      setNotes((prev) =>
-        prev.map((note) => (note.id === noteId ? { ...note, text } : note))
-      );
+      syncNoteHtmlState(noteId, event.currentTarget);
+      syncNoteSelection(noteId);
+    }
+
+    function handleNoteFocus(noteId) {
+      setActiveNoteId(noteId);
+      setActiveNoteColor("");
+      window.setTimeout(() => {
+        syncNoteSelection(noteId);
+      }, 0);
+    }
+
+    function handleNoteBlur(noteId, event) {
+      syncNoteHtmlState(noteId, event.currentTarget, true);
+      window.setTimeout(() => {
+        const activeElement = document.activeElement;
+        const focusedEditor = Object.values(noteRefs.current).find(
+          (node) => node === activeElement
+        );
+
+        if (!focusedEditor) {
+          setActiveNoteId("");
+          setActiveNoteColor("");
+          noteSelectionRef.current = { noteId: "", range: null };
+        }
+      }, 0);
+    }
+
+    function handleNotePaste(noteId, event) {
+      const text = event.clipboardData
+        ? event.clipboardData.getData("text/plain")
+        : "";
+
+      if (!text) {
+        return;
+      }
+
+      event.preventDefault();
+      restoreNoteSelection(noteId);
+      insertHtmlAtCursor(noteHtmlFromPlainText(text));
+      syncNoteHtmlState(noteId, noteRefs.current[noteId], true);
+      syncNoteSelection(noteId);
     }
 
     function handleNoteStatusChange(noteId, event) {
@@ -5136,7 +5556,124 @@
       );
     }
 
+    function applyColorFallback(noteId, color) {
+      const editor = noteRefs.current[noteId];
+      const selection = window.getSelection();
+      if (!editor || !selection || selection.rangeCount === 0) {
+        return false;
+      }
+
+      const range = selection.getRangeAt(0);
+      if (!editor.contains(range.commonAncestorContainer)) {
+        return false;
+      }
+
+      if (range.collapsed) {
+        const markerId = `note-marker-${Date.now()}-${Math.random()
+          .toString(16)
+          .slice(2)}`;
+        const inserted = insertHtmlAtCursor(
+          `<span data-note-marker="${markerId}" style="color:${color};">&#8203;</span>`
+        );
+
+        if (!inserted) {
+          return false;
+        }
+
+        const marker = editor.querySelector(`[data-note-marker="${markerId}"]`);
+        if (marker && marker.firstChild) {
+          marker.removeAttribute("data-note-marker");
+          const nextRange = document.createRange();
+          nextRange.setStart(marker.firstChild, marker.firstChild.nodeValue.length);
+          nextRange.collapse(true);
+          selection.removeAllRanges();
+          selection.addRange(nextRange);
+          noteSelectionRef.current = { noteId, range: nextRange.cloneRange() };
+        }
+
+        return true;
+      }
+
+      const fragment = range.extractContents();
+      const span = document.createElement("span");
+      span.style.color = color;
+      span.appendChild(fragment);
+      range.insertNode(span);
+
+      const nextRange = document.createRange();
+      nextRange.selectNodeContents(span);
+      nextRange.collapse(false);
+      selection.removeAllRanges();
+      selection.addRange(nextRange);
+      noteSelectionRef.current = { noteId, range: nextRange.cloneRange() };
+      return true;
+    }
+
+    function handleApplyColor(color) {
+      if (!activeNoteId || formDisabled) {
+        return;
+      }
+
+      const editor = noteRefs.current[activeNoteId];
+      if (!editor || !restoreNoteSelection(activeNoteId)) {
+        return;
+      }
+
+      let applied = false;
+      if (typeof document.execCommand === "function") {
+        try {
+          document.execCommand("styleWithCSS", false, true);
+          applied = document.execCommand("foreColor", false, color);
+        } catch (error) {
+          applied = false;
+        }
+      }
+
+      if (!applied) {
+        applied = applyColorFallback(activeNoteId, color);
+      }
+
+      if (!applied) {
+        return;
+      }
+
+      setActiveNoteColor(color);
+      syncNoteHtmlState(activeNoteId, editor, true);
+      syncNoteSelection(activeNoteId);
+    }
+
+    function handleInsertTimestamp() {
+      if (!activeNoteId || formDisabled) {
+        return;
+      }
+
+      const editor = noteRefs.current[activeNoteId];
+      if (!editor || !restoreNoteSelection(activeNoteId)) {
+        return;
+      }
+
+      const timestamp = formatNoteTimestamp(new Date());
+      const inserted = insertHtmlAtCursor(
+        `<span class="timestamp-inline">${escapeHtml(timestamp)}</span>&nbsp;`
+      );
+
+      if (!inserted) {
+        return;
+      }
+
+      syncNoteHtmlState(activeNoteId, editor, true);
+      syncNoteSelection(activeNoteId);
+    }
+
     function handleRemoveNote(noteId) {
+      if (noteDialog && noteDialog.noteId === noteId) {
+        setNoteDialog(null);
+      }
+      if (activeNoteId === noteId) {
+        setActiveNoteId("");
+        setActiveNoteColor("");
+        noteSelectionRef.current = { noteId: "", range: null };
+      }
       setNotes((prev) => prev.filter((note) => note.id !== noteId));
     }
 
@@ -5250,6 +5787,9 @@
           setSelectedId("");
           setForm({ ...DEFAULT_FORM, description: "" });
           setNotes([]);
+          setActiveNoteId("");
+          setActiveNoteColor("");
+          noteSelectionRef.current = { noteId: "", range: null };
         }
 
         setAlert({ type: "success", text: "Work schedule created." });
@@ -5314,28 +5854,19 @@
 
     const formDisabled = !xrm || loading.saving;
     const topActionDisabled = !xrm || loading.saving || loading.workSchedules;
+    const showDetailsCard = panelMode === "create" || detailsExpanded;
     const companyOptions = companies.map((company) =>
       h("option", { key: company.id, value: company.id }, company.name)
     );
     const clientOptions = clients.map((client) =>
       h("option", { key: client.id, value: client.id }, client.name)
     );
+    const noteDialogRecord = noteDialog ? getNoteById(noteDialog.noteId) : null;
 
     const editorTitle =
       panelMode === "create"
         ? "Create Work"
-        : String(form.name || "").trim() || "Update Work";
-
-    const summaryCompany = form.companyId
-      ? getOptionLabel(companies, form.companyId, "No company")
-      : "No company";
-
-    const summaryClient = form.clientId
-      ? getOptionLabel(clients, form.clientId, "No client")
-      : "No client";
-
-    const summaryEta =
-      formatShortDate(form.eta || form.endDate || form.startDate) || "Not set";
+        : String(form.name || "").trim() || "Untitled work";
 
     const saveLabel = loading.saving
       ? panelMode === "create"
@@ -5346,6 +5877,205 @@
       : "Update Work";
 
     const detailsToggleLabel = detailsExpanded ? "Hide Details" : "Edit Details";
+    const noteModalSaveLabel =
+      noteDialog && noteDialog.isNew ? "Save Note" : "Save";
+    const noteDialogToneClass = noteDialogRecord
+      ? getInlineNoteToneClass(noteDialogRecord.status)
+      : "";
+    const noteModal =
+      noteDialogRecord
+        ? h(
+            "div",
+            {
+              className: "note-modal-backdrop",
+              role: "dialog",
+              "aria-modal": "true",
+              "aria-labelledby": "note-modal-heading",
+            },
+            h(
+              "div",
+              { className: "note-modal-shell" },
+              h(
+                "section",
+                {
+                  className: `note-modal ${noteDialogToneClass}`.trim(),
+                },
+                h(
+                  "div",
+                  { className: "note-modal-header" },
+                  h(
+                    "div",
+                    { className: "note-modal-title-group" },
+                    h(
+                      "h2",
+                      {
+                        id: "note-modal-heading",
+                        className: "note-modal-heading",
+                      },
+                      noteDialog && noteDialog.isNew ? "New Note" : "Edit Note"
+                    ),
+                    h(
+                      "p",
+                      { className: "note-modal-timestamp" },
+                      noteDialogRecord.timestamp
+                        ? noteDialogRecord.timestamp
+                        : "Add a title and details for this note."
+                    )
+                  ),
+                  h(
+                    "div",
+                    { className: "note-modal-actions" },
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn-secondary compact",
+                        onClick: () => closeNoteDialog(true),
+                        disabled: formDisabled,
+                      },
+                      "Cancel"
+                    ),
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn-primary",
+                        onClick: handleSaveNoteDialog,
+                        disabled: formDisabled,
+                      },
+                      noteModalSaveLabel
+                    )
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "note-modal-grid" },
+                  h(
+                    FormField,
+                    { id: "tm-note-title", label: "Note Title", full: true },
+                    h("input", {
+                      id: "tm-note-title",
+                      type: "text",
+                      value: noteDialogRecord.title || "",
+                      onChange: (event) =>
+                        handleNoteTitleChange(noteDialogRecord.id, event),
+                      disabled: formDisabled,
+                      placeholder: "Enter note title",
+                    })
+                  ),
+                  h(
+                    FormField,
+                    { id: "tm-note-progress", label: "Progress" },
+                    h(
+                      "select",
+                      {
+                        id: "tm-note-progress",
+                        className: "modal-note-status",
+                        value: noteDialogRecord.status,
+                        onChange: (event) =>
+                          handleNoteStatusChange(noteDialogRecord.id, event),
+                        disabled: formDisabled,
+                      },
+                      NOTE_STATUS_OPTIONS.map((option) =>
+                        h(
+                          "option",
+                          { key: option.value, value: option.value },
+                          option.label
+                        )
+                      )
+                    )
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "note-modal-toolbar" },
+                  h(
+                    "span",
+                    { className: "note-modal-toolbar-hint" },
+                    "Formatting applies to the current note details."
+                  ),
+                  h(
+                    "div",
+                    { className: "note-modal-toolbar-actions" },
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "note-tool-button",
+                        onMouseDown: (event) => event.preventDefault(),
+                        onClick: handleInsertTimestamp,
+                        disabled: formDisabled,
+                      },
+                      "Timestamp"
+                    ),
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: `note-tool-button note-tool-button-color${
+                          activeNoteColor === "#dc2626" ? " active" : ""
+                        }`,
+                        onMouseDown: (event) => event.preventDefault(),
+                        onClick: () => handleApplyColor("#dc2626"),
+                        disabled: formDisabled,
+                      },
+                      h("span", {
+                        className: "note-tool-swatch",
+                        style: { backgroundColor: "#dc2626" },
+                        "aria-hidden": "true",
+                      }),
+                      "Red"
+                    ),
+                    h(
+                      "button",
+                      {
+                        type: "button",
+                        className: `note-tool-button note-tool-button-color${
+                          activeNoteColor === "#15803d" ? " active" : ""
+                        }`,
+                        onMouseDown: (event) => event.preventDefault(),
+                        onClick: () => handleApplyColor("#15803d"),
+                        disabled: formDisabled,
+                      },
+                      h("span", {
+                        className: "note-tool-swatch",
+                        style: { backgroundColor: "#15803d" },
+                        "aria-hidden": "true",
+                      }),
+                      "Green"
+                    )
+                  )
+                ),
+                h(
+                  "div",
+                  { className: "note-modal-editor-wrap" },
+                  h(
+                    "div",
+                    {
+                      className: "note-modal-editor",
+                      contentEditable: !formDisabled,
+                      suppressContentEditableWarning: true,
+                      role: "textbox",
+                      "aria-multiline": "true",
+                      "data-placeholder": "Write note details",
+                      ref: (node) =>
+                        setNoteRef(noteDialogRecord.id, node, noteDialogRecord.text),
+                      onInput: (event) =>
+                        handleNoteInput(noteDialogRecord.id, event),
+                      onFocus: () => handleNoteFocus(noteDialogRecord.id),
+                      onBlur: (event) =>
+                        handleNoteBlur(noteDialogRecord.id, event),
+                      onPaste: (event) =>
+                        handleNotePaste(noteDialogRecord.id, event),
+                      onMouseUp: () => syncNoteSelection(noteDialogRecord.id),
+                      onKeyUp: () => syncNoteSelection(noteDialogRecord.id),
+                    }
+                  )
+                )
+              )
+            )
+          )
+        : null;
 
     const emptyState = h(
       "section",
@@ -5353,7 +6083,7 @@
       h(
         "p",
         { className: "workspace-empty-message" },
-        "Select a work item from the left or click the add icon to create a new item."
+        "Select a work item from the left or click the add icon to create one."
       )
     );
 
@@ -5367,81 +6097,63 @@
               onSubmit: panelMode === "create" ? handleCreate : handleUpdate,
             },
             h(
-              "section",
-              { className: "editor-summary-card" },
+              "div",
+              { className: "editor-title-bar" },
               h(
                 "div",
-                { className: "editor-summary-header" },
-                h(
-                  "div",
-                  null,
-                  h(
-                    "p",
-                    { className: "editor-eyebrow" },
-                    panelMode === "create" ? "New Work Item" : "Record Editor"
-                  ),
-                  h("h2", { className: "editor-title" }, editorTitle)
-                ),
-                h(
-                  "div",
-                  { className: "editor-toolbar" },
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "btn-secondary",
-                      onClick: () => setDetailsExpanded((prev) => !prev),
-                      disabled: formDisabled,
-                    },
-                    detailsToggleLabel
-                  ),
-                  h(
-                    "button",
-                    {
-                      type: "button",
-                      className: "btn-secondary",
-                      onClick: handleFormReset,
-                      disabled: formDisabled,
-                    },
-                    "Reset"
-                  ),
-                  h(
-                    "button",
-                    {
-                      type: "submit",
-                      className: "btn-primary",
-                      disabled: formDisabled,
-                    },
-                    saveLabel
-                  )
-                )
+                { className: "editor-title-copy" },
+                h("h2", { className: "editor-title" }, editorTitle)
               ),
               h(
                 "div",
-                { className: "editor-summary-grid" },
-                h(SummaryTile, { label: "Company", value: summaryCompany }),
-                h(SummaryTile, { label: "Client", value: summaryClient }),
-                h(SummaryTile, {
-                  label: "Status",
-                  value: STATUS_LABELS[form.status] || "Not set",
-                  chipClass: getWorkStatusChipClass(form.status),
-                }),
-                h(SummaryTile, {
-                  label: "Priority",
-                  value: PRIORITY_LABELS[form.priority] || "Not set",
-                  chipClass: getWorkPriorityChipClass(form.priority),
-                }),
-                h(SummaryTile, { label: "ETA", value: summaryEta }),
+                { className: "editor-toolbar" },
+                panelMode === "edit"
+                  ? h(
+                      "button",
+                      {
+                        type: "button",
+                        className: "btn-secondary",
+                        onClick: () => setDetailsExpanded((prev) => !prev),
+                        disabled: formDisabled,
+                      },
+                      detailsToggleLabel
+                    )
+                  : null,
+                h(
+                  "button",
+                  {
+                    type: "submit",
+                    className: "btn-primary",
+                    disabled: formDisabled,
+                  },
+                  saveLabel
+                )
               )
             ),
-            detailsExpanded
+            showDetailsCard
               ? h(
                   "section",
                   { className: "editor-form-card editor-details-card" },
                   h(
                     "div",
                     { className: "editor-notes-header" },
-                    h("h3", { className: "editor-section-title" }, "Edit Details")
+                    h(
+                      "h3",
+                      { className: "editor-section-title" },
+                      panelMode === "create" ? "Work Details" : "Edit Details"
+                    ),
+                    panelMode === "edit"
+                      ? h(
+                          "button",
+                          {
+                            type: "button",
+                            className: "btn-secondary compact",
+                            onClick: handleFormReset,
+                            disabled: formDisabled,
+                          },
+                          "Reset"
+                        )
+                      : null
                   ),
                   h(
                     "div",
@@ -5622,55 +6334,56 @@
                         },
                         h(
                           "div",
-                          { className: "editor-note-header" },
+                          { className: "editor-note-main" },
                           h(
-                            "span",
-                            { className: "editor-note-timestamp" },
-                            note.timestamp || ""
-                          ),
-                          h(
-                            "div",
-                            { className: "editor-note-controls" },
-                            h(
-                              "select",
-                              {
-                                className: "editor-note-status",
-                                value: note.status,
-                                disabled: formDisabled,
-                                onChange: (event) =>
-                                  handleNoteStatusChange(note.id, event),
-                              },
-                              NOTE_STATUS_OPTIONS.map((option) =>
-                                h(
-                                  "option",
-                                  { key: option.value, value: option.value },
-                                  option.label
-                                )
-                              )
-                            ),
-                            h(
-                              "button",
-                              {
-                                type: "button",
-                                className: "note-delete",
-                                onClick: () => handleRemoveNote(note.id),
-                                disabled: formDisabled,
-                                "aria-label": "Delete note",
-                                title: "Delete note",
-                              },
-                              h(IconGlyph, { name: "trash" })
-                            )
+                            "strong",
+                            { className: "editor-note-title" },
+                            getNoteDisplayTitle(note)
                           )
                         ),
-                        h("textarea", {
-                          className: "editor-note-text",
-                          value: note.text,
-                          rows: 4,
-                          placeholder: "Write a note",
-                          disabled: formDisabled,
-                          onChange: (event) => handleNoteInput(note.id, event),
-                          ref: (node) => setNoteRef(note.id, node),
-                        })
+                        h(
+                          "div",
+                          { className: "editor-note-actions" },
+                          h(
+                            "button",
+                            {
+                              type: "button",
+                              className: "note-detail-button",
+                              onClick: () => openNoteDialog(note.id, false),
+                              disabled: formDisabled,
+                            },
+                            "Details"
+                          ),
+                          h(
+                            "select",
+                            {
+                              className: "editor-note-status",
+                              value: note.status,
+                              disabled: formDisabled,
+                              onChange: (event) =>
+                                handleNoteStatusChange(note.id, event),
+                            },
+                            NOTE_STATUS_OPTIONS.map((option) =>
+                              h(
+                                "option",
+                                { key: option.value, value: option.value },
+                                option.label
+                              )
+                            )
+                          ),
+                          h(
+                            "button",
+                            {
+                              type: "button",
+                              className: "note-delete",
+                              onClick: () => handleRemoveNote(note.id),
+                              disabled: formDisabled,
+                              "aria-label": "Delete note",
+                              title: "Delete note",
+                            },
+                            h(IconGlyph, { name: "trash" })
+                          )
+                        )
                       )
                     )
                   )
@@ -5682,6 +6395,17 @@
     return h(
       "div",
       { className: "workspace-app" },
+      alert
+        ? h(
+            "div",
+            {
+              className: `workspace-toast ${alert.type}`,
+              role: "status",
+              "aria-live": alert.type === "error" ? "assertive" : "polite",
+            },
+            alert.text
+          )
+        : null,
       h(
         "header",
         { className: "workspace-app-header" },
@@ -5817,16 +6541,10 @@
         h(
           "main",
           { className: "workspace-right-pane" },
-          alert
-            ? h(
-                "div",
-                { className: `workspace-alert ${alert.type}` },
-                alert.text
-              )
-            : null,
           editorContent
         )
-      )
+      ),
+      noteModal
     );
   }
 
